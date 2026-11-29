@@ -23,7 +23,7 @@
 // Views (hash): overview · pages · blog · landing · queries · markets · new · technical · speed · ai · paid · alerts
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, collection, getDocs, doc, getDoc, query, where } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, getDocs, doc, getDoc, setDoc, query, where } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { guard, can } from './access.js?v=202611271127';
 
 const app = initializeApp({
@@ -45,9 +45,9 @@ const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed' };
 const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }];
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
-  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts']];
+  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions']];
 // The sub-tab bar shows the views in these groups.
-const GROUPS = [['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed', 'alerts']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
+const GROUPS = [['Act on', ['suggest', 'alerts']], ['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
 const PRESETS = [[1, 'Last month'], [3, '3 months'], [6, '6 months'], [12, '12 months']];
 // Ranking bands on the Queries tab (by average position).
 const BANDS = [['top', 'Top 3', 0, 3.5, 'var(--good)'], ['p1', 'Positions 4–10', 3.5, 10.5, 'var(--slate)'], ['p2', 'Page 2 (11–20)', 10.5, 20.5, 'var(--brand)'], ['deep', 'Beyond 20', 20.5, Infinity, 'var(--fg3)']];
@@ -119,6 +119,17 @@ function paidRows(p){
   return (p.stats || []).map(r => { const mk = m[r.marketId] || {}; return { day: r.date, site: mk.brand === 'vnumber' ? 'VNumber' : '011 Global', platform: r.platform === 'meta' ? 'Meta' : 'Google Ads', usd: (+r.cost || 0) * (mk.usdRate || 1), clicks: +r.clicks || 0, conversions: +r.conversions || 0 }; });
 }
 
+// Suggestions (seo-suggestions skill, weekly): mkt_seoSuggestions/latest {generatedAt, month, summary, items: JSON};
+// the team's Done / Dismissed marks live in mkt_seoSuggestStatus/{suggestion id} so they survive the next run.
+let saveStatus = async () => {}, whoAmI = '';
+async function loadSuggest(){
+  const out = { items: [], status: {} };
+  const d = await getDoc(doc(db, 'mkt_seoSuggestions', 'latest')).catch(e => { console.warn('suggestions', e); return null; });
+  if (d && d.exists()) { const x = d.data(); try { out.items = JSON.parse(x.items || '[]'); } catch { out.items = []; } out.generatedAt = x.generatedAt; out.month = x.month; out.summary = x.summary; }
+  (await getDocs(collection(db, 'mkt_seoSuggestStatus')).catch(() => null))?.forEach(s => { out.status[s.id] = s.data(); });
+  return out;
+}
+
 // Local-only preview (?preview on localhost): no sign-in; reads gitignored preview-data/<coll>.json.
 const LOCAL_PREVIEW = ['localhost','127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('preview');
 
@@ -136,8 +147,13 @@ export async function initSeo(){
     if (!pacc) return;
     limitViews(pacc);
     const pf = (c, empty) => fetch(`preview-data/${c}.json`).then(r => r.json()).catch(() => empty);
-    loadAll(c => pf(c, { months: {} }), c => pf(c, { rows: [] }))
-      .then(d => { $('gate').hidden = true; $('app').hidden = false; start(d, () => pf('seo_paid', { markets: [], stats: [] })); });
+    whoAmI = 'preview';
+    Promise.all([loadAll(c => pf(c, { months: {} }), c => pf(c, { rows: [] })), pf('mkt_seoSuggestions', { items: [] })])
+      .then(([d, sg]) => {
+        d.suggest = { ...sg, status: {} };   // preview: Done / Dismiss marks stay in this tab only
+        saveStatus = async (id, rec) => { d.suggest.status[id] = rec; };
+        $('gate').hidden = true; $('app').hidden = false; start(d, () => pf('seo_paid', { markets: [], stats: [] }));
+      });
     return;
   }
   onAuthStateChanged(auth, async user => {
@@ -151,7 +167,9 @@ export async function initSeo(){
     if (!acc) return;
     limitViews(acc);
     try {
-      const data = await loadAll(load, loadLatest);
+      const [data, sg] = await Promise.all([loadAll(load, loadLatest), loadSuggest()]);
+      data.suggest = sg; whoAmI = user.email;
+      saveStatus = (id, rec) => setDoc(doc(db, 'mkt_seoSuggestStatus', id), rec);
       if (!Object.keys(data.daily.months).length) { gate('<h1>SEO</h1><p>No data yet. It arrives from the nightly Search Console and GA4 sync (sync/SeoSync.gs).</p>'); return; }
       $('gate').hidden = true; $('app').hidden = false;
       start(data, loadPaid);
@@ -210,7 +228,7 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {} };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open' };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
   const lastFull = st.to, iLast = keys.indexOf(lastFull);
   const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
@@ -321,7 +339,10 @@ function start(data, getPaid){
     const al = alertList(ctx), high = al.filter(a => a.sev === 'High').length;
     const at = $('views').querySelector('[data-v="alerts"]'); at.innerHTML = 'Alerts' + (al.length ? ` <span class="pill ${high ? 'p-loss' : 'p-low'}">${al.length}</span>` : '');
     ctx.alerts = al;
-    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts })[v](ctx);
+    const sgOpen = (data.suggest?.items || []).filter(i => passSite(i) && (data.suggest.status[i.id]?.status || 'open') === 'open');
+    const sgt = $('views').querySelector('[data-v="suggest"]');
+    if (sgt) sgt.innerHTML = 'Suggestions' + (sgOpen.length ? ` <span class="pill ${sgOpen.some(i => i.impact === 'High') ? 'p-new' : 'p-low'}">${sgOpen.length}</span>` : '');
+    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts, suggest })[v](ctx);
     $('kpis').innerHTML = (viewKpis || kpis).map(k => k.lead
       ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev && k.d ? k.d : ''}</div><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
       : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${hasPrev && k.d ? k.d : ''}${k.note ? `<span class="kn">${esc(k.note)}</span>` : ''}</div>`).join('');
@@ -336,6 +357,13 @@ function start(data, getPaid){
       render();
     });
     $('body').querySelectorAll('[data-hide]').forEach(b => b.onclick = () => { st.hideSite[b.dataset.hide] = !st.hideSite[b.dataset.hide]; render(); });
+    $('body').querySelectorAll('[data-sact]').forEach(b => b.onclick = async () => {
+      const [id, status] = b.dataset.sact.split(':'), item = (data.suggest.items || []).find(i => i.id === id);
+      const rec = { status, by: whoAmI, at: new Date().toISOString(), key: item?.key || '', title: item?.title || '' };
+      b.disabled = true;
+      try { await saveStatus(id, rec); data.suggest.status[id] = rec; render(); }
+      catch (e) { console.error(e); b.disabled = false; b.textContent = 'Could not save'; b.title = /permission|insufficient/i.test(e.message || '') ? 'Firestore rules do not allow this yet (mkt_seoSuggestStatus write).' : e.message; }
+    });
     $('body').querySelectorAll('[data-band]').forEach(b => b.onclick = () => { st.band = st.band === b.dataset.band ? '' : b.dataset.band; render(); });
     $('body').querySelectorAll('input[data-q]').forEach(inp => inp.oninput = () => { st.q[inp.dataset.q] = inp.value; render(inp.id); });
     $('body').querySelectorAll('[data-country]').forEach(b => b.onclick = () => {
@@ -878,6 +906,44 @@ function start(data, getPaid){
         { l: 'Platform', f: a => esc(a.k) }, { l: 'Spend', f: a => usd(a.spend) }, ...(hasPrev ? [{ l: 'vs prior', f: a => delta(a.spend, a.prev) }] : []),
         { l: 'Clicks', f: a => N(a.clicks) }, { l: 'Conversions', f: a => N(a.conv) }, { l: 'Cost / conversion', f: a => usd(a.conv ? a.spend / a.conv : NaN) }], plat)
       + '<p class="note">GlobuSIM has no ad account in the Ads/Meta syncs, so its spend shows $0.</p>';
+  }
+
+  // ── Suggestions (seo-suggestions skill) ──
+  function suggest(){
+    const S = data.suggest || { items: [], status: {} };
+    const items = (S.items || []).filter(passSt), stOf = i => S.status[i.id]?.status || 'open';
+    const open = items.filter(i => stOf(i) === 'open'), cnt = (l, f) => l.filter(f).length;
+    setKpis([
+      { l: 'Open suggestions', v: N(open.length), note: S.generatedAt ? 'Updated ' + dateFmt(S.generatedAt) + (S.month ? ' · ' + monthName(S.month) + ' data' : '') : 'New every Monday' },
+      { l: 'High impact', v: N(cnt(open, i => i.impact === 'High')) },
+      { l: 'Quick wins', v: N(cnt(open, i => i.effort === 'Quick')), note: 'minutes each' },
+      { l: 'SEO', v: N(cnt(open, i => i.type === 'SEO')), note: 'rank and win clicks' },
+      { l: 'GEO', v: N(cnt(open, i => i.type === 'GEO')), note: 'get cited by AI assistants' },
+      { l: 'AEO', v: N(cnt(open, i => i.type === 'AEO')), note: 'answer boxes, questions' },
+    ]);
+    if (!items.length) return panel('Suggestions', 'From the weekly seo-suggestions run', '<p class="empty">No suggestions yet. A new list arrives every Monday morning, after the weekly audit and speed checks.</p>');
+    const rank = { High: 0, Medium: 1, Low: 2 }, erank = { Quick: 0, Medium: 1, Big: 2 };
+    const list = items.filter(i => (st.sstat === 'all' || stOf(i) === st.sstat) && (!st.stype || i.type === st.stype))
+      .sort((a, b) => rank[a.impact] - rank[b.impact] || erank[a.effort] - erank[b.effort]);
+    const tcls = { SEO: 'sg-seo', GEO: 'sg-geo', AEO: 'sg-aeo' }, icls = { High: 'sg-high', Medium: 'sg-med', Low: 'sg-low' };
+    const who = r => r.by && r.by !== 'preview' ? ' by ' + esc(r.by.split('@')[0]) : '';
+    const card = i => {
+      const r = S.status[i.id], state = stOf(i);
+      const foot = state === 'open'
+        ? `<button type="button" class="btn sg-done" data-sact="${i.id}:done">Mark done</button><button type="button" class="btn ghost" data-sact="${i.id}:dismissed">Dismiss</button>`
+        : `<span class="note">${state === 'done' ? 'Done' : 'Dismissed'}${who(r)} · ${dateFmt(r.at)}</span><button type="button" class="btn ghost" data-sact="${i.id}:open">Reopen</button>`;
+      return `<article class="sg${state !== 'open' ? ' sg-closed' : ''}">
+        <div class="sg-tags"><span class="sg-tag ${icls[i.impact]}">${esc(i.impact)} impact</span><span class="sg-tag ${tcls[i.type]}">${esc(i.type)}</span><span class="sg-tag">${esc(i.effort)}</span><span class="sg-site">${siteDot(i.site)}${esc(i.site)}</span></div>
+        <h3>${esc(i.title)}</h3>
+        ${i.target || i.url ? `<p class="sg-target">${i.url ? plink(i.url, i.target || pathOf(i.url)) : esc(i.target)}</p>` : ''}
+        <p class="sg-why">${esc(i.why)}</p>
+        <p class="sg-action"><b>Do:</b> ${esc(i.action)}</p>
+        ${i.detail ? `<details><summary>Ready-to-use text</summary><div class="sg-detail">${esc(i.detail)}</div></details>` : ''}
+        <div class="sg-foot">${foot}</div></article>`;
+    };
+    const tools = `<div class="tools">${seg('stype', [['', 'All types'], ['SEO', 'SEO'], ['GEO', 'GEO'], ['AEO', 'AEO']])}${seg('sstat', [['open', 'Open'], ['done', 'Done'], ['dismissed', 'Dismissed'], ['all', 'All']])}</div>`;
+    return `<section class="panel"><div class="ph"><div><h2>What to change next</h2><p class="note">${esc(S.summary || 'Ranked by impact, quick wins first. Mark each one done or dismiss it; the next run keeps your marks.')}</p></div>${tools}</div>
+      <div class="sgs">${list.map(card).join('') || '<p class="empty">Nothing here for this selection</p>'}</div></section>`;
   }
 
   // ── Alerts ──

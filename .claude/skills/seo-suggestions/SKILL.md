@@ -1,0 +1,97 @@
+---
+name: seo-suggestions
+description: Weekly SEO / GEO / AEO suggestions for vnumber.com, 011global.com and globusim.com, written to the SEO dashboard's Suggestions tab. Use when asked to run, refresh or review the SEO suggestions, or on the Monday schedule.
+---
+
+# SEO suggestions
+
+Produce a short, prioritised list of changes that will win more organic traffic and conversions for the three
+011 Global sites, from the same data the SEO dashboard (seo.html) shows, and save it so it appears in the
+dashboard's **Suggestions** tab. The in-house marketing team reads them and does the work, so each one is a clear
+decision with the evidence behind it, not an essay.
+
+- **SEO**: rank higher and win more clicks in Google and Bing (titles, descriptions, content, internal links, technical fixes, speed).
+- **GEO** (generative engine optimisation): get cited and linked by AI assistants (ChatGPT, Perplexity, Gemini, Copilot, Claude):
+  clear factual statements, comparison and pricing tables, up-to-date facts, entity clarity (who 011 Global / VNUMBER / GlobuSIM are),
+  structured data, crawlable pages, no staging hosts leaking.
+- **AEO** (answer engine optimisation): win featured snippets, People-also-ask and voice answers for question searches:
+  a direct 40–60 word answer under a question heading, FAQ blocks with FAQPage schema, HowTo steps, concise definitions.
+
+## Run it
+
+Work in `~/011-marketing-dashboard`. The key is `~/.config/011/seo-suggestions-sa.json` (never print, copy or commit it).
+
+1. `node tools/seo-agent.mjs digest --out <scratch>/digest.json`, then read the file. (Add `--preview` to rehearse on the synthetic
+   preview data; `--month YYYY-MM` for another month. Default: the last full month vs the month before.)
+2. Read the live pages behind your strongest candidates (top 8–12): fetch the URL and look at the real `<title>`,
+   meta description, H1/H2s, the first paragraph, FAQ blocks and JSON-LD. Never suggest a title or answer for a page
+   you have not read. If a page will not load, say so in `why` instead of guessing its content.
+3. Write 8–15 suggestions to `<scratch>/suggestions.json` (format below). Quality over count; fewer is fine.
+4. `node tools/seo-agent.mjs save <scratch>/suggestions.json` (validates, then writes `mkt_seoSuggestions/latest`
+   and a dated copy in `mkt_seoSuggestHistory`). Fix and re-run if validation fails.
+5. Report in 3–5 lines: how many, the top three, anything blocked (pages that would not load, data missing).
+
+## What to look for (digest field → typical suggestion)
+
+| Digest | Look for | Typical suggestion |
+|---|---|---|
+| `strikingDistance` | non-brand, position 4–20, high impressions | SEO: expand/retarget the ranking page (section for the query, internal links from strong pages, title with the query) |
+| `lowCtrQueries`, `lowCtrPages` | page 1 but CTR under 2% / 1.5% | SEO: rewrite title + description (give the exact new text, ≤60 / ≤155 chars) |
+| `questionSearches` | how/what/can/best/vs queries | AEO: add a question H2 with a 40–60 word direct answer, FAQ block + FAQPage schema |
+| `decayingPages`, `losingQueries` | clicks down vs prior month | SEO: refresh (dates, prices, facts), check a competitor or SERP change, restore lost sections |
+| `pageTwoPages` | position 11–20 | SEO: content depth + internal links; merge thin duplicates |
+| `aiSearch.landingPages` (`staging: true`) | AI assistants linking a test host | GEO, High: block the staging host (noindex / password) and get the live URL cited instead |
+| `aiSearch` | which pages AI sends people to, which convert | GEO: strengthen those pages (facts, tables, schema); create the missing page an assistant would want to cite |
+| `auditIssues` | errors, noindex, not indexed, title/description length, H1, alt, thin | SEO: fix, highest `clicks28` first; group many small ones into one suggestion per site |
+| `speedIssues` | performance under 50, slow field data | SEO: the specific fix for the worst metric (LCP image, CLS, INP) on that page |
+| `markets` | countries with high impressions but weak CTR/position | SEO/GEO: localised page or section (language, currency, local number formats) |
+| `earlierSuggestions`, `openFromLastRun` | done / dismissed / still open | Never repeat a dismissed key. Keep still-valid open ones (same `key`, refreshed numbers). Do not re-suggest done ones unless the numbers show it did not work, then say so. |
+
+Impact: **High** = clearly measurable gain on a page or query with real volume (or a leak/indexing problem on a page that matters);
+**Medium** = solid but smaller; **Low** = hygiene. Effort: **Quick** (minutes: title, meta, alt, a schema block), **Medium** (a section, an FAQ,
+a page refresh), **Big** (a new page or a template change). Order the file High → Low, quick wins first within a level.
+
+## House rules
+
+- Brands and audiences. **VNUMBER** (vnumber.com): virtual numbers (US, UK, Brazil, Israel, Canada, Mexico, Netherlands, Ukraine);
+  owns the olim/aliyah audience (people moving to Israel keeping a US/Canadian number), in English and Hebrew.
+  **011 Global** (011global.com): calls, recharge and keeping/porting an Israeli number for **Israelis moving abroad**, plus the
+  Brazil, Hispanic and new Philippines corridors (Filipinos in the US calling home). **GlobuSIM** (globusim.com): travel eSIMs.
+  Never suggest that one brand target the other's audience (no aliyah/olim content on 011 Global; no "keep your Israeli number" on VNUMBER).
+- Support is live and human in English, Hebrew, Spanish and Portuguese (offices in the US, Israel, Argentina, the Philippines): a fair claim for
+  E-E-A-T and GEO copy. Do not invent other claims (prices, "not VoIP", SMS/bank-code support, porting guarantees): if copy needs one,
+  write `[confirm: …]` in the suggestion.
+- Nothing is off-limits to suggest (prices, plans, legal copy, names included), but flag anything with business or legal risk in `why`.
+- Brand queries (VNumber, 011, GlobuSIM) are not opportunities; work on non-brand.
+- Numbers in `why` come from the digest or the live page only. No estimates presented as data; a forecast must say "estimate".
+- Write for the in-house team: plain English, one decision per suggestion, the exact text when it is text (titles, descriptions, answers).
+
+## suggestions.json
+
+```json
+{
+  "month": "2026-10",
+  "summary": "One or two sentences: the theme of this week's list.",
+  "items": [
+    {
+      "key": "title:https://www.vnumber.com/virtual-number-israel",
+      "type": "SEO",
+      "impact": "High",
+      "effort": "Quick",
+      "site": "VNumber",
+      "title": "Rewrite the title of the Israel virtual number page",
+      "target": "virtual number israel",
+      "url": "https://www.vnumber.com/virtual-number-israel",
+      "why": "Position 9.4 for 'virtual number israel' with 6,349 impressions but 3.2% CTR; the current title doesn't contain the query.",
+      "action": "Change the title to: “Israel Virtual Number: Get a +972 Number Online | VNumber” (54 chars).",
+      "detail": "Optional extra lines: the new meta description, an FAQ answer, the sections to add, the schema to paste."
+    }
+  ]
+}
+```
+
+- `key` is the stable identity: `<kind>:<url or query>` (kinds: title, meta, content, faq, schema, links, new-page, fix, speed, staging, local).
+  Same problem next week → same key, so the team's Done/Dismissed status carries over.
+- `type` SEO | GEO | AEO · `impact` High | Medium | Low · `effort` Quick | Medium | Big · `site` VNumber | 011 Global | GlobuSIM.
+- `title` ≤120 chars, starts with a verb. `target` = the query or page it is about. `url` = the page to change (or the closest page for a new one).
+- `why` = the evidence (numbers from the digest). `action` = what to do, one or two sentences. `detail` = the ready-to-paste text, if any.

@@ -90,3 +90,25 @@ tbody tr:hover{background:var(--bg)}
 #kpis .kpi.lead.solo{grid-column:auto}#kpis .kpi.lead.solo .v{font-size:clamp(22px,2.2vw,28px)}
 #kpis .kpi .v.bad{color:var(--bad)}#kpis .kpi.lead .v.bad{color:#FCA5A5}
 #kpis .kpi:not(.lead) .kn{font-size:12px;color:var(--fg3)}
+
+/* Suggestions tab */
+.sgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:14px}
+.sg{border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:grid;gap:8px;align-content:start;background:var(--surface);min-width:0}
+.sg.sg-closed{background:var(--bg)}
+.sg.sg-closed h3{color:var(--fg2)}
+.sg h3{font:600 15.5px/1.35 var(--display);margin:0;text-wrap:pretty}
+.sg p{margin:0;font-size:13.5px;line-height:1.5}
+.sg-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sg-tag{font:600 11px/1 var(--body);padding:5px 8px;border-radius:999px;background:var(--sunk);color:var(--fg2)}
+.sg-high{background:var(--brand-soft);color:var(--brand-ink)}.sg-med{background:var(--warn-soft);color:var(--warn)}.sg-low{background:var(--sunk);color:var(--fg2)}
+.sg-seo{background:#E4EDF7;color:#2C5786}.sg-geo{background:var(--sleep-soft);color:var(--sleep)}.sg-aeo{background:var(--good-soft);color:var(--good)}
+.sg-site{font-size:12.5px;color:var(--fg2);margin-left:auto;display:inline-flex;align-items:center}
+.sg-target{font-size:13px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-why{color:var(--fg2)}
+.sg details{border-top:1px solid var(--line);padding-top:8px}
+.sg summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--brand-ink)}
+.sg-detail{white-space:pre-line;font-size:13px;line-height:1.55;background:var(--bg);border-radius:8px;padding:10px 12px;margin-top:8px}
+.sg-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;border-top:1px solid var(--line);padding-top:10px;margin-top:2px}
+.sg-foot .note{margin-right:auto}
+.sg-foot .btn{min-height:36px;padding:8px 14px}
+.btn.sg-done{background:var(--fg);border-color:var(--fg);color:var(--bg)}

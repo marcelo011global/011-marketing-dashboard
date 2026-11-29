@@ -184,6 +184,13 @@ Paid vs organic reads mkt_markets + mkt_dailyStats on first open (brand 'vnumber
 account). Alerts are computed in the page (traffic drops, staging landings from AI assistants, audit and speed issues).
 Brand queries match BRAND_RE; page types come from the URL (Home, Blog, Landing = lp. hosts or /lp/ /landing/ /go/ /promo/ /offer/).
 Sub-tabs show in groups (Traffic · Health · Channels · Business, `GROUPS` in seo.js); Period presets (last month, 3/6/12 months) sit beside From/To. Table columns with a sort value sort on header click; Position cells show a #1–#20 track. Overview: clicks sparkline card, site chips that hide chart lines, site cards, striking distance, top pages, countries. Queries: ranking bands (click to filter) and query movers. The top figure cards are per tab: a view calls setKpis([{l, v, d, note, bad}]) (or stats([...]), which now feeds the cards instead of a row in the tab); Overview's clicks/impressions/GA4 cards are the fallback. SEO-only styles live in `seo.css` (on top of sales.css).
+**Suggestions tab** (#/suggest, group "Act on"): the `seo-suggestions` skill (`.claude/skills/seo-suggestions/SKILL.md`) runs weekly
+(Monday morning, after auditSync/speedSync): `node tools/seo-agent.mjs digest` → reads live pages → writes suggestions.json →
+`node tools/seo-agent.mjs save …` → `mkt_seoSuggestions/latest` {generatedAt, month, summary, items: JSON} + `mkt_seoSuggestHistory/{date}`.
+Each item: {id (sha1 of key), key, type SEO|GEO|AEO, impact, effort, site, title, target, url, why, action, detail}. Staff marks go to
+`mkt_seoSuggestStatus/{id}` {status done|dismissed|open, by, at, key, title} (rules: write needs seo access); the same key next week keeps
+its mark. tools/seo-agent.mjs uses a service-account key at ~/.config/011/seo-suggestions-sa.json (Cloud Datastore User; never commit);
+`--preview` runs on preview-data/ instead.
 Local preview: `seo.html?preview` reads synthetic `preview-data/mkt_seo*.json`. Bump `seo.js?v=` in seo.html and `seo.css?v=` when seo.js or seo.css change.
 
 ## Access (who sees which page)

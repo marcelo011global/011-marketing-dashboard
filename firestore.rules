@@ -39,6 +39,8 @@ service cloud.firestore {
     match /{coll}/{d} {
       allow read: if coll.matches('mkt_seo.*') && mktCan(['seo']);
     }
+    // SEO Suggestions tab: staff mark a suggestion done / dismissed (the weekly skill run writes the list itself with a service account)
+    match /mkt_seoSuggestStatus/{d} { allow write: if mktCan(['seo']); }
     // Paid media. Ad spend (markets + daily stats) is also read by VNUMBER for CPA.
     match /mkt_markets/{d}         { allow read: if mktCan(['paid', 'vnumber']); }
     match /mkt_dailyStats/{d}      { allow read: if mktCan(['paid', 'vnumber']); }
