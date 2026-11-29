@@ -273,8 +273,26 @@ function start(data, getPaid){
     const tc = tot(C.daily), tp = tot(Pv.daily);
     const org = rows => sum(rows.filter(r => r.channel === 'Organic Search'), 'sessions');
     const orgK = rows => sum(rows.filter(r => r.channel === 'Organic Search'), 'keyEvents');
-    const kpis = [
-      { l: 'Clicks', v: N(tc.clicks), d: delta(tc.clicks, tp.clicks), lead: true },
+    // Queries has its own figures (brand split, page 1, striking distance, questions); every other view shares these.
+    const qStats = rows => {
+      const o = { nb: 0, b: 0, n: 0, p1: 0, strike: 0, qq: 0 };
+      gscAgg(rows, r => r.site + '|' + r.query).forEach(a => {
+        const br = BRAND_RE.test(a.r.query), p = pos(a);
+        if (br) o.b += a.clicks; else { o.nb += a.clicks; o.n++; if (p < 10.5) o.p1++; if (p >= 4 && p <= 20 && a.impressions >= 20) o.strike++; }
+        if (QUESTION_RE.test(a.r.query)) o.qq++;
+      });
+      return o;
+    };
+    const qc = v === 'queries' ? qStats(C.queries) : null, qp = qc ? qStats(Pv.queries) : null;
+    const kpis = qc ? [
+      { l: 'Non-brand clicks', v: N(qc.nb), d: delta(qc.nb, qp.nb), lead: true, note: hasPrev ? 'prior ' + N(qp.nb) : '' },
+      { l: 'Non-brand share', v: P(qc.nb / (qc.nb + qc.b)), d: delta(qc.nb / (qc.nb + qc.b), qp.nb / (qp.nb + qp.b)) },
+      { l: 'Brand clicks', v: N(qc.b), d: delta(qc.b, qp.b) },
+      { l: 'Non-brand on page 1', v: N(qc.p1) + ' <small>of ' + N(qc.n) + '</small>', d: delta(qc.p1, qp.p1) },
+      { l: 'Striking distance', v: N(qc.strike), d: delta(qc.strike, qp.strike) },
+      { l: 'Question searches', v: N(qc.qq), d: delta(qc.qq, qp.qq) },
+    ] : [
+      { l: 'Clicks from Google', v: N(tc.clicks), d: delta(tc.clicks, tp.clicks), lead: true, spark: true },
       { l: 'Impressions', v: N(tc.impressions), d: delta(tc.impressions, tp.impressions) },
       { l: 'CTR', v: P(ctr(tc)), d: delta(ctr(tc), ctr(tp)) },
       { l: 'Avg position', v: POS(pos(tc)), d: deltaPos(pos(tc), pos(tp)) },
@@ -293,7 +311,7 @@ function start(data, getPaid){
       sparkSvg = `<svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,56 ${pts} 300,56"></polygon><polyline points="${pts}" vector-effect="non-scaling-stroke"></polyline></svg>`;
     }
     $('kpis').innerHTML = kpis.map(k => k.lead
-      ? `<div class="kpi lead"><div class="kh"><span class="lbl">Clicks from Google</span>${hasPrev ? k.d : ''}</div><span class="v">${k.v}</span>${sparkSvg}<span class="kn">${spark.length ? 'Daily clicks · ' + period : ''}${hasPrev ? ' · prior ' + N(tp.clicks) : ''}</span></div>`
+      ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev ? k.d : ''}</div><span class="v">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
       : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v">${k.v}</span>${hasPrev ? k.d : ''}</div>`).join('');
 
     const ctx = { C, Pv, hasPrev, inRange, prevKeys, hasType, ftype };
@@ -456,9 +474,6 @@ function start(data, getPaid){
     const key = r => r.site + '|' + r.query;
     const cur = gscAgg(C.queries, key), prev = gscAgg(Pv.queries, key);
     const all = [...cur.values()].map(a => ({ ...a, brand: BRAND_RE.test(a.r.query) }));
-    const brand = all.filter(a => a.brand), non = all.filter(a => !a.brand);
-    const bc = brand.reduce((s, a) => s + a.clicks, 0), nc = non.reduce((s, a) => s + a.clicks, 0);
-    const qs = all.filter(a => QUESTION_RE.test(a.r.query));
     const keepQ = q => st.brand === 'brand' ? BRAND_RE.test(q) : st.brand === 'nonbrand' ? !BRAND_RE.test(q) : true;
     const base = all.filter(a => keepQ(a.r.query));
     const inBand = (a, b) => pos(a) >= b[2] && pos(a) < b[3];
@@ -467,8 +482,7 @@ function start(data, getPaid){
     const bands = BANDS.map(b => { const rs = base.filter(a => inBand(a, b)); return { b, n: rs.length, clicks: rs.reduce((s, a) => s + a.clicks, 0) }; });
     const bn = bands.reduce((s, x) => s + x.n, 0) || 1;
     const scope = st.brand === 'brand' ? 'brand queries' : st.brand === 'nonbrand' ? 'non-brand queries' : 'queries';
-    const bandPanel = `<section class="panel"><div class="ph"><div><h2>Where ${scope} rank</h2><p class="note">Click a band to filter the table · page 1 = positions 1–10</p></div>
-      <p class="note">Non-brand ${N(nc)} clicks (${P(nc / (nc + bc))}) · brand ${N(bc)} · ${N(qs.length)} question searches</p></div>
+    const bandPanel = `<section class="panel"><div class="ph"><div><h2>Where ${scope} rank</h2><p class="note">Click a band to filter the table · page 1 = positions 1–10</p></div></div>
       <div class="bandbar" aria-hidden="true">${bands.map(x => `<i style="width:${(x.n / bn * 100).toFixed(2)}%;background:${x.b[4]}"></i>`).join('')}</div>
       <div class="bands">${bands.map(x => `<button type="button" class="band${st.band === x.b[0] ? ' on' : ''}" data-band="${x.b[0]}" aria-pressed="${st.band === x.b[0]}"><span class="bl"><i style="background:${x.b[4]}"></i>${x.b[1]}</span><b>${N(x.n)} <small>queries</small></b><span class="note">${N(x.clicks)} clicks</span></button>`).join('')}</div></section>`;
 

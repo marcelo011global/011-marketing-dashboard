@@ -86,3 +86,5 @@
 th .thb{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;white-space:nowrap}
 th .thb:hover,th .thb.on{color:var(--fg)}
 tbody tr:hover{background:var(--bg)}
+#kpis .kpi .v small{font:500 14px var(--body);color:var(--fg3);letter-spacing:0}
+#kpis .kpi.lead.solo{grid-column:auto}#kpis .kpi.lead.solo .v{font-size:clamp(22px,2.2vw,28px)}
