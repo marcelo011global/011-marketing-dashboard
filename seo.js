@@ -245,7 +245,11 @@ function start(data, getPaid){
   window.addEventListener('hashchange', () => render());
 
   const charts = [];
+  // A view sets its own top figures with setKpis([{ l, v, d?, note?, bad? }]); the first is the lead card.
+  let viewKpis = null;
+  const setKpis = list => { viewKpis = list.filter(Boolean).map((k, i) => ({ ...k, lead: i === 0 })); };
   function render(focusId){
+    viewKpis = null;
     charts.splice(0).forEach(c => c.destroy());
     const v = view();
     $('views').querySelectorAll('a').forEach(a => { a.classList.toggle('active', a.dataset.v === v); a.toggleAttribute('aria-current', a.dataset.v === v); });
@@ -284,14 +288,15 @@ function start(data, getPaid){
       return o;
     };
     const qc = v === 'queries' ? qStats(C.queries) : null, qp = qc ? qStats(Pv.queries) : null;
-    const kpis = qc ? [
+    if (qc) setKpis([
       { l: 'Non-brand clicks', v: N(qc.nb), d: delta(qc.nb, qp.nb), lead: true, note: hasPrev ? 'prior ' + N(qp.nb) : '' },
       { l: 'Non-brand share', v: P(qc.nb / (qc.nb + qc.b)), d: delta(qc.nb / (qc.nb + qc.b), qp.nb / (qp.nb + qp.b)) },
       { l: 'Brand clicks', v: N(qc.b), d: delta(qc.b, qp.b) },
       { l: 'Non-brand on page 1', v: N(qc.p1) + ' <small>of ' + N(qc.n) + '</small>', d: delta(qc.p1, qp.p1) },
       { l: 'Striking distance', v: N(qc.strike), d: delta(qc.strike, qp.strike) },
       { l: 'Question searches', v: N(qc.qq), d: delta(qc.qq, qp.qq) },
-    ] : [
+    ]);
+    const kpis = [
       { l: 'Clicks from Google', v: N(tc.clicks), d: delta(tc.clicks, tp.clicks), lead: true, spark: true },
       { l: 'Impressions', v: N(tc.impressions), d: delta(tc.impressions, tp.impressions) },
       { l: 'CTR', v: P(ctr(tc)), d: delta(ctr(tc), ctr(tp)) },
@@ -310,15 +315,16 @@ function start(data, getPaid){
       const pts = spark.map((y, i) => (i * 300 / (spark.length - 1)).toFixed(1) + ',' + (54 - (y - lo) / rng * 48).toFixed(1)).join(' ');
       sparkSvg = `<svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,56 ${pts} 300,56"></polygon><polyline points="${pts}" vector-effect="non-scaling-stroke"></polyline></svg>`;
     }
-    $('kpis').innerHTML = kpis.map(k => k.lead
-      ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev ? k.d : ''}</div><span class="v">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
-      : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v">${k.v}</span>${hasPrev ? k.d : ''}</div>`).join('');
+
 
     const ctx = { C, Pv, hasPrev, inRange, prevKeys, hasType, ftype };
     const al = alertList(ctx), high = al.filter(a => a.sev === 'High').length;
     const at = $('views').querySelector('[data-v="alerts"]'); at.innerHTML = 'Alerts' + (al.length ? ` <span class="pill ${high ? 'p-loss' : 'p-low'}">${al.length}</span>` : '');
     ctx.alerts = al;
     $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts })[v](ctx);
+    $('kpis').innerHTML = (viewKpis || kpis).map(k => k.lead
+      ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev && k.d ? k.d : ''}</div><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
+      : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${hasPrev && k.d ? k.d : ''}${k.note ? `<span class="kn">${esc(k.note)}</span>` : ''}</div>`).join('');
     $('body').querySelectorAll('[data-more]').forEach(b => b.onclick = () => { st.open[b.dataset.more] = !st.open[b.dataset.more]; render(); });
     $('body').querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { st[b.dataset.seg] = b.dataset.val; render(); });
     $('body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.go; });
@@ -462,8 +468,13 @@ function start(data, getPaid){
     }
     const tools = `<div class="tools">${seg('ptype', [['', 'All'], ['Home', 'Home'], ['Landing', 'Landing'], ['Blog', 'Blog'], ['Site page', 'Other pages']])}
       <input type="search" id="q-pages" data-q="pages" placeholder="Find a page" value="${esc(st.q.pages)}" aria-label="Find a page"></div>`;
-    const stats = `<section class="panel"><div class="sstats">${['Home', 'Landing', 'Blog', 'Site page'].map(t => `<div class="stat"><span class="lbl">${t === 'Site page' ? 'Other pages' : t} clicks</span><b>${N(typeCount(t))}</b></div>`).join('')}</div></section>`;
-    return stats + movers + table('pages', 'Pages in Google results', `${list.length.toLocaleString('en-US')} pages · Search Console, top pages per site per month`, [
+    const prevType = t => [...prev.values()].filter(a => pageType(a.k) === t).reduce((s, a) => s + a.clicks, 0);
+    const withClicks = m => [...m.values()].filter(a => a.clicks > 0).length;
+    setKpis([
+      { l: 'Pages in Google', v: N(cur.size), d: delta(cur.size, prev.size), note: N(withClicks(cur)) + ' with clicks' },
+      ...['Home', 'Landing', 'Blog', 'Site page'].map(t => ({ l: (t === 'Site page' ? 'Other pages' : t) + ' clicks', v: N(typeCount(t)), d: delta(typeCount(t), prevType(t)) })),
+    ]);
+    return movers + table('pages', 'Pages in Google results', `${list.length.toLocaleString('en-US')} pages · Search Console, top pages per site per month`, [
       { l: 'Page', f: a => siteDot(a.r.site) + plink(a.k, a.label), t: a => a.k }, { l: 'Type', f: a => esc(a.type) }, ...gscCols(hasPrev, prev),
     ], list, { limit: 25, tools });
   }
@@ -512,8 +523,21 @@ function start(data, getPaid){
   // ── Markets ──
   function markets(ctx){
     const { C, Pv, hasPrev } = ctx;
-    const t = tot(C.markets);
+    const t = tot(C.markets), tpv = tot(Pv.markets);
     const share = { l: 'Share of clicks', f: a => P(a.clicks / t.clicks) };
+    {
+      const byC = gscAgg(C.markets, r => String(r.country).toLowerCase()), byP = gscAgg(Pv.markets, r => String(r.country).toLowerCase());
+      const ranked = [...byC.values()].sort((a, b) => b.clicks - a.clicks), top = ranked[0];
+      const focus = m => [...m.values()].filter(a => FOCUS.has(a.k)).reduce((s, a) => s + a.clicks, 0);
+      const mob = rows => sum(rows.filter(r => r.device === 'MOBILE'), 'clicks');
+      setKpis([
+        { l: 'Clicks by market', v: N(t.clicks), d: delta(t.clicks, tpv.clicks), note: 'Search Console, all countries' },
+        { l: 'Countries with clicks', v: N(ranked.filter(a => a.clicks > 0).length), d: delta(ranked.filter(a => a.clicks > 0).length, [...byP.values()].filter(a => a.clicks > 0).length) },
+        { l: 'Top country', v: top ? esc(COUNTRY[top.k] || top.k.toUpperCase()) : '—', note: top ? P(top.clicks / t.clicks) + ' of clicks' : '' },
+        { l: 'Focus markets share', v: P(focus(byC) / t.clicks), d: delta(focus(byC) / t.clicks, focus(byP) / tpv.clicks), note: 'US, CA, BR, IL, UK, NL, MX, AR, UY, CO' },
+        { l: 'Mobile share', v: P(mob(C.markets) / t.clicks), d: delta(mob(C.markets) / t.clicks, mob(Pv.markets) / tpv.clicks), note: 'of clicks' },
+      ]);
+    }
     const cc = gscAgg(C.markets, r => r.country), cp = gscAgg(Pv.markets, r => r.country);
     const dc = gscAgg(C.markets, r => r.device), dp = gscAgg(Pv.markets, r => r.device);
     const sort = m => [...m.values()].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
@@ -556,12 +580,16 @@ function start(data, getPaid){
     C.ga4.filter(r => r.channel === 'AI Assistant').forEach(r => by[r.day] = (by[r.day] || 0) + (+r.sessions || 0));
     ctx.after = [lineChart('aitrend', days.map(d => dayLabel(d, inRange.length > 1)), [{ label: 'AI Assistant sessions', data: days.map(d => by[d] || 0), borderColor: '#5A5F86', backgroundColor: '#5A5F86' }])];
 
-    const stats = `<section class="panel"><div class="sstats">
-      <div class="stat"><span class="lbl">Visits from AI assistants</span><b>${N(aiS)}</b></div>
-      <div class="stat"><span class="lbl">Share of all sessions</span><b>${P(aiS / allS)}</b></div>
-      <div class="stat"><span class="lbl">Key events</span><b>${N(aiK)}</b></div>
-      <div class="stat"><span class="lbl">Engaged</span><b>${P(sum(C.ai, 'engaged') / aiS)}</b></div>
-      <div class="stat"><span class="lbl">Landings on staging</span><b${staging.length ? ' class="down"' : ''}>${N(staging.reduce((s, a) => s + a.sessions, 0))}</b></div></div></section>`;
+    const aiP = sum(Pv.ai, 'sessions'), stagingS = staging.reduce((s, a) => s + a.sessions, 0);
+    setKpis([
+      { l: 'Visits from AI assistants', v: N(aiS), d: delta(aiS, aiP), note: 'ChatGPT, Perplexity, Gemini, Copilot, Claude…' },
+      { l: 'Share of all sessions', v: P(aiS / allS), d: delta(aiS / allS, aiP / sum(Pv.ga4, 'sessions')) },
+      { l: 'Key events', v: N(aiK), d: delta(aiK, sum(Pv.ai, 'keyEvents')) },
+      { l: 'Engaged', v: P(sum(C.ai, 'engaged') / aiS), d: delta(sum(C.ai, 'engaged') / aiS, sum(Pv.ai, 'engaged') / aiP) },
+      { l: 'Assistants sending visits', v: N(src.length) },
+      { l: 'Landings on staging', v: N(stagingS), bad: stagingS > 0, note: stagingS ? 'AI links to a test site' : '' },
+    ]);
+    const stats = '';
     const warn = staging.length ? `<div class="banner">AI assistants are sending visitors to a staging site (${esc([...new Set(staging.map(a => a.r.host))].join(', '))}). Block it from crawlers (noindex / password) and point those links to the live site.</div>` : '';
     const sessCols = [{ l: 'Sessions', f: a => N(a.sessions) }, { l: 'Engaged', f: a => P(a.engaged / a.sessions) }, { l: 'Key events', f: a => N(a.keyEvents) }];
     return stats + warn + `<section class="panel"><div class="ph"><h2>AI Assistant sessions per day</h2><p class="note">GA4 channel group "AI Assistant"</p></div><div class="chart"><canvas id="aitrend"></canvas></div></section>
@@ -577,7 +605,7 @@ function start(data, getPaid){
   const pcell = (u, site) => ({ l: 'Page', f: r => siteDot(site(r)) + plink(u(r), plabel(u(r))), t: r => u(r) });
   const pill = (t, c) => `<span class="pill ${c}">${esc(t)}</span>`;
   const panel = (title, note, html) => `<section class="panel"><div class="ph"><h2>${esc(title)}</h2><p class="note">${esc(note)}</p></div>${html}</section>`;
-  const stats = list => `<section class="panel"><div class="sstats">${list.map(([l, v, bad]) => `<div class="stat"><span class="lbl">${esc(l)}</span><b${bad ? ' class="down"' : ''}>${v}</b></div>`).join('')}</div></section>`;
+  const stats = list => { setKpis(list.map(([l, v, bad, d, note]) => ({ l, v, bad, d, note }))); return ''; };
   const dateFmt = d => d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
   const daysSince = d => d ? Math.max(0, Math.round((Date.now() - new Date(String(d).slice(0, 10) + 'T12:00:00')) / 864e5)) : NaN;
   const idxCls = r => !r.verdict ? '' : r.verdict === 'PASS' ? 'good' : r.verdict === 'FAIL' ? 'bad' : 'warn';
@@ -612,7 +640,8 @@ function start(data, getPaid){
     ctx.after = [barChart('blogtop', top.map(a => plabel(a.k)), top.map(a => a.clicks), '#EE7805')];
     const tools = `<div class="tools">${seg('blang', [['', 'All languages'], ...langs.map(l => [l, l])])}
       <input type="search" id="q-blog" data-q="blog" placeholder="Find a post" value="${esc(st.q.blog)}" aria-label="Find a post"></div>`;
-    return stats([['Posts in Google', N(list.length)], ['Blog clicks', N(list.reduce((s, a) => s + a.clicks, 0))], ['Decaying', N(has('Decaying')), has('Decaying') > 0], ['Low CTR', N(has('Low CTR'))], ['On page 2', N(has('Page 2'))]])
+    const bClicks = list.reduce((s, a) => s + a.clicks, 0), bPrev = [...prev.values()].reduce((s, a) => s + a.clicks, 0);
+    return stats([['Blog clicks', N(bClicks), false, delta(bClicks, bPrev)], ['Posts in Google', N(list.length), false, st.blang || q ? '' : delta(list.length, prev.size)], ['Decaying', N(has('Decaying')), has('Decaying') > 0, '', 'clicks down 20%+'], ['Low CTR', N(has('Low CTR')), false, '', 'under 1% on 1,000+ impr'], ['On page 2', N(has('Page 2')), false, '', 'position 11–20']])
       + panel('Top blog posts', 'Organic clicks', `<div class="chart" style="height:${Math.max(160, top.length * 30 + 40)}px"><canvas id="blogtop"></canvas></div>`)
       + table('blog', 'Blog posts in Google Search', 'Language from the URL (/pt/, ?lang=); * = no code in the URL, guessed from its words. Decaying: clicks down over 20% vs prior period. Low CTR: under 1% on 1,000+ impressions. Page 2: position 11–20.', [
         pcell(a => a.k, a => a.r.site), { l: 'Language', f: a => esc(a.lang) + (a.guess && a.lang !== 'Unknown' ? '<span class="note" title="No language code in the URL; guessed from the words in it"> *</span>' : '') },
@@ -653,12 +682,14 @@ function start(data, getPaid){
     const blogBy = new Map();
     C.pages.filter(r => r.site === 'VNumber' && pageType(r.page) === 'Blog').forEach(r => { const l = langOf(r.page).lang; blogBy.set(l, (blogBy.get(l) || 0) + (+r.clicks || 0)); });
     const dl = (a, b) => hasPrev && b ? ' <span class="note">' + delta(a, b) + '</span>' : '';
-    const sstats = `<section class="panel"><div class="sstats">
-      <div class="stat"><span class="lbl">SEO enrollments</span><b>${N(sN)}</b>${dl(sN, sP)}</div>
-      <div class="stat"><span class="lbl">SEO initial sales</span><b>$${N(Math.round(sS))}</b>${dl(sS, sSP)}<span class="note">initial charge + credit</span></div>
-      <div class="stat"><span class="lbl">Share of VNUMBER enrollments</span><b>${P(sN / tN)}</b><span class="note">${N(tN)} in total</span></div>
-      <div class="stat"><span class="lbl">Avg first sale</span><b>${sN ? '$' + (sS / sN).toFixed(2) : '—'}</b></div>
-      <div class="stat"><span class="lbl">GA4 organic conversions</span><b>${N(gaK)}</b><span class="note">vnumber.com · tracking check vs ${N(sN)} tagged sales</span></div></div></section>`;
+    setKpis([
+      { l: 'SEO enrollments', v: N(sN), d: delta(sN, sP), note: 'VNUMBER enrollments with a seo-… tag' },
+      { l: 'SEO initial sales', v: '$' + N(Math.round(sS)), d: delta(sS, sSP), note: 'initial charge + credit' },
+      { l: 'Share of VNUMBER enrollments', v: P(sN / tN), note: N(tN) + ' in total' },
+      { l: 'Avg first sale', v: sN ? '$' + (sS / sN).toFixed(2) : '—' },
+      { l: 'GA4 organic conversions', v: N(gaK), note: 'vnumber.com · tracking check' },
+    ]);
+    const sstats = '';
     const days = [...new Set(all.map(r => r.day))].sort(), by = {};
     all.forEach(r => { const k = srcOf(tagOf(r)) + '|' + r.day; by[k] = (by[k] || 0) + (+r.count || 0); });
     const SRC = [['SEO', '#1E7F4F'], ['Google Ads', '#EE7805'], ['Meta', '#3A6EA5'], ['Other affiliate', '#8A6FB0'], ['No affiliate tag', '#A8A29E']];
@@ -694,12 +725,15 @@ function start(data, getPaid){
     const bt = tot(C.bingDaily), bq = tot(C.bingQueries), bp = tot(Pv.bingDaily), gt = tot(C.daily);
     const share = bt.clicks / (bt.clicks + gt.clicks);
     const dl = (a, b) => hasPrev && b ? ' <span class="note">' + delta(a, b) + '</span>' : '';
-    const sstats = `<section class="panel"><div class="sstats">
-      <div class="stat"><span class="lbl">Bing clicks</span><b>${N(bt.clicks)}</b>${dl(bt.clicks, bp.clicks)}</div>
-      <div class="stat"><span class="lbl">Bing impressions</span><b>${N(bt.impressions)}</b>${dl(bt.impressions, bp.impressions)}</div>
-      <div class="stat"><span class="lbl">Bing CTR</span><b>${P(ctr(bt))}</b></div>
-      <div class="stat"><span class="lbl">Avg position</span><b>${POS(pos(bq))}</b></div>
-      <div class="stat"><span class="lbl">Bing share of search clicks</span><b>${P(share)}</b><span class="note">Bing ÷ (Bing + Google)</span></div></div></section>`;
+    const bqP = tot(Pv.bingQueries), gp = tot(Pv.daily);
+    setKpis([
+      { l: 'Bing clicks', v: N(bt.clicks), d: delta(bt.clicks, bp.clicks), note: 'Bing Webmaster Tools' },
+      { l: 'Bing impressions', v: N(bt.impressions), d: delta(bt.impressions, bp.impressions) },
+      { l: 'Bing CTR', v: P(ctr(bt)), d: delta(ctr(bt), ctr(bp)) },
+      { l: 'Avg position', v: POS(pos(bq)), d: deltaPos(pos(bq), pos(bqP)) },
+      { l: 'Bing share of search clicks', v: P(share), d: delta(share, bp.clicks / (bp.clicks + gp.clicks)), note: 'Bing ÷ (Bing + Google)' },
+    ]);
+    const sstats = '';
     const vs = sites.map(s => {
       const b = tot(C.bingDaily.filter(r => r.site === s)), g = tot(C.daily.filter(r => r.site === s));
       return { k: s, bc: b.clicks, bi: b.impressions, gc: g.clicks, gi: g.impressions };
@@ -736,7 +770,9 @@ function start(data, getPaid){
     });
     const ga = [...m.values()].sort((a, b) => b.sessions - a.sessions);
     const tools = `<div class="tools">${seg('lpOnly', [['yes', 'Landing pages'], ['no', 'All pages']])}</div>`;
-    return stats([['Landing pages in Google', N(gsc.length)], ['Organic clicks', N(gsc.reduce((s, a) => s + a.clicks, 0))], ['GA4 sessions', N(ga.reduce((s, a) => s + a.sessions, 0))], ['Key events', N(ga.reduce((s, a) => s + a.keyEvents, 0))]])
+    const lClicks = gsc.reduce((s, a) => s + a.clicks, 0), lPrev = [...prev.values()].reduce((s, a) => s + a.clicks, 0);
+    const lS = ga.reduce((s, a) => s + a.sessions, 0), lK = ga.reduce((s, a) => s + a.keyEvents, 0);
+    return stats([['Landing-page sessions', N(lS), false, '', st.lpOnly === 'yes' ? 'GA4, all channels' : 'GA4, all pages, all channels'], ['Key events', N(lK)], ['Key-event rate', P(lK / lS)], ['Landing pages in Google', N(gsc.length), false, delta(gsc.length, prev.size)], ['Organic clicks', N(lClicks), false, delta(lClicks, lPrev), 'Search Console']])
       + table('lpga', 'Traffic and conversions by landing page (GA4)', 'All channels. Landing pages: lp. subdomains or /lp/, /landing/, /go/, /promo/, /offer/ paths', [
         { l: 'Page', f: a => siteDot(a.r.site) + plink('https://' + a.r.host + a.r.page, (st.site ? '' : a.r.host.replace(/^www\./, '')) + a.r.page), t: a => a.r.host + a.r.page },
         { l: 'Sessions', f: a => N(a.sessions) }, { l: 'Organic', f: a => N(a.organic) }, { l: 'Paid search', f: a => N(a.search) }, { l: 'Paid social / other paid', f: a => N(a.social) }, { l: 'Other', f: a => N(a.other) },
@@ -756,6 +792,17 @@ function start(data, getPaid){
     keys.forEach(k => (data.pages.months[k] || []).forEach(r => { if (!(r.page in first)) first[r.page] = k; }));
     const fresh = gscAgg(C.pages.filter(r => first[r.page] > keys[0] && inRange.includes(first[r.page])), r => r.page);
     const list = [...fresh.values()].sort((a, b) => b.impressions - a.impressions);
+    const idx = au.filter(r => r.verdict === 'PASS').length, notIdx = au.filter(r => r.verdict && r.verdict !== 'PASS').length;
+    const ages = au.map(r => daysSince(r.first_impression)).filter(isFinite).sort((a, b) => a - b);
+    setKpis([
+      { l: 'Pages first seen', v: N(list.length), note: 'new in Google results this period' },
+      { l: 'Their clicks', v: N(list.reduce((s, a) => s + a.clicks, 0)) },
+      { l: 'Their impressions', v: N(list.reduce((s, a) => s + a.impressions, 0)) },
+      au.length && { l: 'New pages checked', v: N(au.length), note: 'weekly audit, last 90 days' },
+      au.length && { l: 'Indexed', v: N(idx) + ' <small>of ' + N(au.length) + '</small>' },
+      au.length && { l: 'Not indexed', v: N(notIdx), bad: notIdx > 0 },
+      ages.length && { l: 'Median days live', v: N(ages[Math.floor(ages.length / 2)]), note: 'since first impression' },
+    ]);
     return auTbl + table('newm', 'Pages first seen in this period', 'Not in Google results in any earlier month we have', [
       pcell(a => a.k, a => a.r.site), { l: 'First month', f: a => esc(monthName(first[a.k])) }, { l: 'Clicks', f: a => N(a.clicks) }, { l: 'Impressions', f: a => N(a.impressions) }, { l: 'Position', f: a => POS(pos(a)) }], list, { limit: 20 });
   }
@@ -866,7 +913,8 @@ function start(data, getPaid){
   function alerts(ctx){
     const al = ctx.alerts, n = s => al.filter(a => a.sev === s).length;
     const cls = { High: 'p-loss', Medium: 'p-low', Low: 'p-sleep' };
-    return stats([['High', N(n('High')), n('High') > 0], ['Medium', N(n('Medium'))], ['Low', N(n('Low'))]])
+    const cats = [...new Set(al.map(a => a.cat))].length;
+    return stats([['Open issues', N(al.length), false, '', 'most severe first'], ['High', N(n('High')), n('High') > 0], ['Medium', N(n('Medium'))], ['Low', N(n('Low'))], ['Categories', N(cats)]])
       + table('alerts', 'Open issues', 'Traffic drops vs prior period, staging links, broken or noindexed pages, indexing, on-page and speed issues; most severe first', [
         { l: 'Severity', f: a => pill(a.sev, cls[a.sev]) }, { l: 'Site', f: a => siteDot(a.site) + esc(a.site) }, { l: 'Category', f: a => esc(a.cat) },
         { l: 'Page', f: a => esc(a.path) }, { l: 'Issue', f: a => esc(a.issue) }], al, { limit: 40 });
