@@ -46,6 +46,14 @@ const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
   ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts']];
+// The sub-tab bar shows the views in these groups.
+const GROUPS = [['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed', 'alerts']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
+const PRESETS = [[1, 'Last month'], [3, '3 months'], [6, '6 months'], [12, '12 months']];
+// Ranking bands on the Queries tab (by average position).
+const BANDS = [['top', 'Top 3', 0, 3.5, 'var(--good)'], ['p1', 'Positions 4–10', 3.5, 10.5, 'var(--slate)'], ['p2', 'Page 2 (11–20)', 10.5, 20.5, 'var(--brand)'], ['deep', 'Beyond 20', 20.5, Infinity, 'var(--fg3)']];
+// Where a position sits on a #1–#20 track, as a percentage.
+const posAt = p => ((Math.min(Math.max(p, 1), 20) - 1) / 19 * 100).toFixed(1) + '%';
+const posBar = (p, color) => isFinite(p) && p > 0 ? `<span class="posbar" aria-hidden="true"><span class="top3"></span><i style="left:${posAt(p)}${color ? ';border-color:' + color : ''}"></i></span>` : '';
 const FOCUS = new Set(['usa', 'can', 'bra', 'isr', 'gbr', 'nld', 'mex', 'arg', 'ury', 'col']);   // diaspora focus markets
 const BRAND_RE = /v\s?numbers?|\b011\b|zero eleven|globu\s?sim/i;
 const QUESTION_RE = /^(how|what|which|where|why|when|who|can|could|does|do|is|are|should|will|best|cheapest)\b|\?|\bvs\.?\b/i;
@@ -202,22 +210,32 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '' };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {} };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
+  const lastFull = st.to, iLast = keys.indexOf(lastFull);
+  const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
   const synced = Object.values(data).map(d => d.synced).filter(Boolean).sort().pop();
   $('srcnote').textContent = synced ? 'Synced ' + new Date(synced).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' from Search Console and GA4' : '';
 
   const view = () => { const v = (location.hash.match(/^#\/(\w+)/) || [])[1]; return VIEWS.some(x => x[0] === v) ? v : 'overview'; };
-  $('views').innerHTML = VIEWS.map(([v, l]) => `<a href="#/${v}" data-v="${v}">${l}</a>`).join('');
+  const vlabel = Object.fromEntries(VIEWS);
+  $('views').innerHTML = GROUPS.map(([g, vs]) => {
+    const items = vs.filter(v => vlabel[v]);
+    return items.length ? `<div class="vgroup"><span class="vg">${g}</span>${items.map(v => `<a href="#/${v}" data-v="${v}">${vlabel[v]}</a>`).join('')}</div>` : '';
+  }).join('');
 
   const opt = (v, l, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(l)}</option>`;
   $('filters').innerHTML =
-    `<div class="f"><label for="from">From</label><select id="from">${keys.map(k => opt(k, monthName(k), k === st.from)).join('')}</select></div>
+    `<div class="f"><span class="lbl">Period</span><div class="seg" role="group" id="preset">${PRESETS.map(([n, l]) => `<button type="button" data-preset="${n}">${l}</button>`).join('')}</div></div>
+     <div class="f"><label for="from">From</label><select id="from">${keys.map(k => opt(k, monthName(k), k === st.from)).join('')}</select></div>
      <div class="f"><label for="to">To</label><select id="to">${keys.map(k => opt(k, monthName(k) + (k === today ? ' (so far)' : ''), k === st.to)).join('')}</select></div>
      <div class="f"><span class="lbl">Site</span><div class="seg" role="group" id="site">${[['', 'All sites'], ...SITES.map(s => [s.k, s.k])].map(([v, l]) => `<button type="button" data-site="${esc(v)}" aria-pressed="${st.site === v}">${esc(l)}</button>`).join('')}</div></div>
      <div class="f" id="otype-f" hidden><span class="lbl">Pages</span><div class="seg" role="group" id="otype" title="Organic figures for these pages only (GA4 counted by landing page)">${[['', 'All pages'], ['Home', 'Home'], ['Blog', 'Blog'], ['Landing', 'Landing'], ['Site page', 'Other']].map(([v, l]) => `<button type="button" data-otype="${v}" aria-pressed="${st.otype === v}">${l}</button>`).join('')}</div></div>`;
   $('from').onchange = e => { st.from = e.target.value; if (st.from > st.to) { st.to = st.from; $('to').value = st.to; } render(); };
   $('to').onchange = e => { st.to = e.target.value; if (st.to < st.from) { st.from = st.to; $('from').value = st.from; } render(); };
+  $('preset').querySelectorAll('button').forEach(b => b.onclick = () => {
+    st.from = presetFrom(+b.dataset.preset); st.to = lastFull; $('from').value = st.from; $('to').value = st.to; render();
+  });
   $('otype').querySelectorAll('button').forEach(b => b.onclick = () => {
     st.otype = b.dataset.otype; $('otype').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); render();
   });
@@ -230,7 +248,8 @@ function start(data, getPaid){
   function render(focusId){
     charts.splice(0).forEach(c => c.destroy());
     const v = view();
-    $('views').querySelectorAll('a').forEach(a => a.classList.toggle('active', a.dataset.v === v));
+    $('views').querySelectorAll('a').forEach(a => { a.classList.toggle('active', a.dataset.v === v); a.toggleAttribute('aria-current', a.dataset.v === v); });
+    $('preset').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', st.to === lastFull && st.from === presetFrom(+b.dataset.preset)));
     const inRange = keys.filter(k => k >= st.from && k <= st.to), n = inRange.length, i0 = keys.indexOf(st.from);
     const prevKeys = i0 - n >= 0 ? keys.slice(i0 - n, i0) : [];
     const passSite = r => !st.site || r.site === st.site;
@@ -264,7 +283,18 @@ function start(data, getPaid){
       { l: 'Organic conv. rate', v: P(orgK(C.ga4) / org(C.ga4)), d: delta(orgK(C.ga4) / org(C.ga4), orgK(Pv.ga4) / org(Pv.ga4)) },
       { l: 'AI assistant visits', v: N(sum(C.ai, 'sessions')), d: delta(sum(C.ai, 'sessions'), sum(Pv.ai, 'sessions')) },
     ];
-    $('kpis').innerHTML = kpis.map(k => `<div class="kpi${k.lead ? ' lead' : ''}"><span class="lbl">${esc(k.l)}</span><span class="v">${k.v}</span>${hasPrev ? k.d : ''}</div>`).join('');
+    // Lead card: clicks with a daily sparkline (Search Console, all sites in the selection).
+    const dayClicks = new Map(); C.daily.forEach(r => dayClicks.set(r.day, (dayClicks.get(r.day) || 0) + (+r.clicks || 0)));
+    const spark = [...dayClicks.keys()].sort().map(d => dayClicks.get(d));
+    let sparkSvg = '';
+    if (spark.length > 1) {
+      const hi = Math.max(...spark), lo = Math.min(...spark), rng = hi - lo || 1;
+      const pts = spark.map((y, i) => (i * 300 / (spark.length - 1)).toFixed(1) + ',' + (54 - (y - lo) / rng * 48).toFixed(1)).join(' ');
+      sparkSvg = `<svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,56 ${pts} 300,56"></polygon><polyline points="${pts}" vector-effect="non-scaling-stroke"></polyline></svg>`;
+    }
+    $('kpis').innerHTML = kpis.map(k => k.lead
+      ? `<div class="kpi lead"><div class="kh"><span class="lbl">Clicks from Google</span>${hasPrev ? k.d : ''}</div><span class="v">${k.v}</span>${sparkSvg}<span class="kn">${spark.length ? 'Daily clicks · ' + period : ''}${hasPrev ? ' · prior ' + N(tp.clicks) : ''}</span></div>`
+      : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v">${k.v}</span>${hasPrev ? k.d : ''}</div>`).join('');
 
     const ctx = { C, Pv, hasPrev, inRange, prevKeys, hasType, ftype };
     const al = alertList(ctx), high = al.filter(a => a.sev === 'High').length;
@@ -274,38 +304,57 @@ function start(data, getPaid){
     $('body').querySelectorAll('[data-more]').forEach(b => b.onclick = () => { st.open[b.dataset.more] = !st.open[b.dataset.more]; render(); });
     $('body').querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { st[b.dataset.seg] = b.dataset.val; render(); });
     $('body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.go; });
+    $('body').querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
+      const [id, i] = b.dataset.sort.split(':'), cur = st.sort[id], col = +i;
+      // first click: the column's natural order (high first, position low first); next click reverses
+      const nat = b.dataset.asc === '1';
+      st.sort[id] = cur && cur.i === col ? { i: col, asc: !cur.asc } : { i: col, asc: nat };
+      render();
+    });
+    $('body').querySelectorAll('[data-hide]').forEach(b => b.onclick = () => { st.hideSite[b.dataset.hide] = !st.hideSite[b.dataset.hide]; render(); });
+    $('body').querySelectorAll('[data-band]').forEach(b => b.onclick = () => { st.band = st.band === b.dataset.band ? '' : b.dataset.band; render(); });
     $('body').querySelectorAll('input[data-q]').forEach(inp => inp.oninput = () => { st.q[inp.dataset.q] = inp.value; render(inp.id); });
     $('body').querySelectorAll('[data-country]').forEach(b => b.onclick = () => {
       st.country = st.country === b.dataset.country ? '' : b.dataset.country; render();
       if (st.country) $('cpages')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     $('body').querySelectorAll('[data-find]').forEach(li => li.onclick = () => { st.q.pages = li.dataset.find; render(); });
+    $('body').querySelectorAll('[data-find-q]').forEach(li => li.onclick = () => { st.q.queries = li.dataset.findQ; st.band = ''; render(); });
     ctx.after && ctx.after.forEach(f => f());
     if (focusId) { const el = $(focusId); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
   }
 
-  // A ranked table with "Show all"; cols: [{l, f(row) → html, t?(row) → title}]
+  // A ranked table with "Show all"; cols: [{l, f(row) → html, t?(row) → title, s?(row) → sort value, asc?: sort low first}]
+  // Columns with s sort when their header is clicked (again: reverse).
   function table(id, title, note, cols, list, opts = {}){
+    const so = st.sort[id];
+    if (so && cols[so.i]?.s) { const f = cols[so.i].s, dir = so.asc ? 1 : -1; list = list.slice().sort((a, b) => ((f(a) ?? Infinity) - (f(b) ?? Infinity)) * dir || b.clicks - a.clicks); }
     const lim = opts.limit || 15, open = st.open[id], shown = open ? list : list.slice(0, lim);
+    const th = (c, i) => {
+      if (!c.s) return `<th>${esc(c.l)}</th>`;
+      const on = so && so.i === i, sort = on ? (so.asc ? 'ascending' : 'descending') : 'none';
+      return `<th aria-sort="${sort}"><button type="button" class="thb${on ? ' on' : ''}" data-sort="${id}:${i}" data-asc="${c.asc ? 1 : 0}">${esc(c.l)}<span aria-hidden="true">${on ? (so.asc ? ' ↑' : ' ↓') : ''}</span></button></th>`;
+    };
     return `<section class="panel"${opts.wide ? ' style="grid-column:1/-1"' : ''}><div class="ph"><h2>${esc(title)}</h2><p class="note">${esc(note)}</p></div>${opts.tools || ''}
-      <div class="tbl"><table><thead><tr>${cols.map(c => `<th>${esc(c.l)}</th>`).join('')}</tr></thead>
+      <div class="tbl"><table><thead><tr>${cols.map(th).join('')}</tr></thead>
       <tbody>${shown.length ? shown.map(r => `<tr>${cols.map((c, i) => `<td${i === 0 ? ` class="name" title="${esc(c.t ? c.t(r) : '')}"` : c.cls && c.cls(r) ? ` class="${c.cls(r)}"` : ''}>${c.f(r)}</td>`).join('')}</tr>`).join('')
         : `<tr><td colspan="${cols.length}" class="empty">Nothing for this selection</td></tr>`}</tbody></table></div>
       ${list.length > lim ? `<button class="more" type="button" data-more="${id}">${open ? 'Show top ' + lim : 'Show all ' + list.length.toLocaleString('en-US')}</button>` : ''}</section>`;
   }
   const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button type="button" data-seg="${key}" data-val="${v}" aria-pressed="${st[key] === v}">${l}</button>`).join('')}</div>`;
   const gscCols = (hasPrev, prevMap, label) => [
-    { l: 'Clicks', f: a => N(a.clicks) }, { l: 'Impressions', f: a => N(a.impressions) },
-    { l: 'CTR', f: a => P(ctr(a)) }, { l: 'Position', f: a => POS(pos(a)) },
-    ...(hasPrev ? [{ l: 'Clicks vs prior', f: a => delta(a.clicks, prevMap.get(a.k)?.clicks || 0) }] : []),
+    { l: 'Clicks', f: a => N(a.clicks), s: a => a.clicks }, { l: 'Impressions', f: a => N(a.impressions), s: a => a.impressions },
+    { l: 'CTR', f: a => P(ctr(a)), s: a => ctr(a) || 0 },
+    { l: 'Position', f: a => `<span class="posc">${posBar(pos(a), SCOLOR[a.r?.site])}${POS(pos(a))}</span>`, s: a => pos(a) || 999, asc: true },
+    ...(hasPrev ? [{ l: 'Clicks vs prior', f: a => delta(a.clicks, prevMap.get(a.k)?.clicks || 0), s: a => a.clicks - (prevMap.get(a.k)?.clicks || 0) }] : []),
   ];
-  const lineChart = (canvasId, labels, sets) => () => {
+  const lineChart = (canvasId, labels, sets, o = {}) => () => {
     const el = $(canvasId); if (!el) return;
     charts.push(new Chart(el, {
       type: 'line', data: { labels, datasets: sets.map(s => ({ ...s, borderWidth: 2, pointRadius: 0, tension: .25, fill: false })) },
       options: { maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: sets.length > 1, position: 'top', align: 'start', labels: { boxWidth: 10, boxHeight: 10 } },
-          tooltip: { callbacks: { label: c => ' ' + c.dataset.label + ': ' + N(c.parsed.y) } } },
+        plugins: { legend: { display: o.legend !== false && sets.length > 1, position: 'top', align: 'start', labels: { boxWidth: 10, boxHeight: 10 } },
+          tooltip: { backgroundColor: '#18181B', padding: 10, cornerRadius: 10, boxPadding: 4, usePointStyle: true, callbacks: { label: c => ' ' + c.dataset.label + ': ' + N(c.parsed.y) } } },
         scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 12 } }, y: { beginAtZero: true, ticks: { callback: v => N(v) } } } },
     }));
   };
@@ -320,17 +369,38 @@ function start(data, getPaid){
     const days = [...new Set(src.map(r => r.day))].sort();
     const sites = st.site ? [st.site] : SITES.map(s => s.k);
     const by = {}; src.forEach(r => { const k = r.site + '|' + r.day; by[k] = (by[k] || 0) + (+r[fld] || 0); });
-    ctx.after = [lineChart('trend', days.map(d => dayLabel(d, inRange.length > 1)), sites.map(s => ({ label: s, data: days.map(d => by[s + '|' + d] || 0), borderColor: SCOLOR[s], backgroundColor: SCOLOR[s] })))];
+    ctx.after = [lineChart('trend', days.map(d => dayLabel(d, inRange.length > 1)), sites.map(s => ({ label: s, data: days.map(d => by[s + '|' + d] || 0), borderColor: SCOLOR[s], backgroundColor: SCOLOR[s], hidden: !!st.hideSite[s] })), { legend: false })];
 
     const sc = gscAgg(C.daily, r => r.site), sp = gscAgg(Pv.daily, r => r.site);
     const ga = (rows, s, ch, f) => sum(rows.filter(r => r.site === s && (!ch || r.channel === ch)), f);
-    const siteList = sites.map(s => sc.get(s) || { k: s, clicks: 0, impressions: 0, posw: 0 });
-    const siteTbl = table('sites', 'By site', 'Search Console + GA4 organic', [
-      { l: 'Site', f: a => siteDot(a.k) + esc(a.k), t: a => a.k }, ...gscCols(hasPrev, sp),
-      { l: 'Organic sessions', f: a => N(ga(C.ga4, a.k, 'Organic Search', 'sessions')) },
-      { l: 'Conversions', f: a => N(ga(C.ga4, a.k, 'Organic Search', 'keyEvents')) },
-      { l: 'Conv. rate', f: a => P(ga(C.ga4, a.k, 'Organic Search', 'keyEvents') / ga(C.ga4, a.k, 'Organic Search', 'sessions')) },
-    ], siteList);
+    const allClicks = tot(C.daily).clicks;
+    // Site chips toggle the lines; one card per site underneath the chart.
+    const chips = sites.length > 1 ? sites.map(s => `<button type="button" class="chip" data-hide="${esc(s)}" aria-pressed="${!st.hideSite[s]}"><span class="dot" style="background:${SCOLOR[s]}"></span>${esc(s)}</button>`).join('') : '';
+    const cards = `<div class="scards">${sites.map(s => {
+      const a = sc.get(s) || { clicks: 0, impressions: 0, posw: 0 }, b = sp.get(s);
+      const ses = ga(C.ga4, s, 'Organic Search', 'sessions'), ke = ga(C.ga4, s, 'Organic Search', 'keyEvents');
+      return `<div class="scard"><div class="sch"><span>${siteDot(s)}<b>${esc(s)}</b></span>${hasPrev ? delta(a.clicks, b?.clicks || 0) : ''}</div>
+        <div class="scv"><b>${N(a.clicks)}</b> clicks</div>
+        <dl><div><dt>CTR</dt><dd>${P(ctr(a))}</dd></div><div><dt>Position</dt><dd>${POS(pos(a))}</dd></div><div><dt>Organic sessions</dt><dd>${N(ses)}</dd></div><div><dt>Conversions</dt><dd>${N(ke)}</dd></div></dl>
+        ${sites.length > 1 ? `<div class="share" aria-hidden="true"><i style="width:${allClicks ? (a.clicks / allClicks * 100).toFixed(1) : 0}%;background:${SCOLOR[s]}"></i></div><span class="note">${P(a.clicks / allClicks)} of all clicks</span>` : ''}</div>`;
+    }).join('')}</div>`;
+
+    // Striking distance: non-brand queries at position 4–20, on a #1–#20 track.
+    const strike = [...gscAgg(C.queries, r => r.site + '|' + r.query).values()]
+      .filter(a => !BRAND_RE.test(a.r.query) && pos(a) >= 4 && pos(a) <= 20 && a.impressions >= 20).sort((a, b) => b.impressions - a.impressions).slice(0, 6);
+    const strikeCard = `<section class="panel"><div class="ph"><h2>Striking distance</h2><button type="button" class="linkbtn" data-go="queries">All queries →</button></div>
+      <p class="note">Non-brand queries at position 4–20, most impressions first. The marker is where each one ranks; green is the top 3.</p>
+      <div class="strike">${strike.map(a => `<div class="sk"><div class="skh"><span class="skq">${siteDot(a.r.site)}${esc(a.r.query)}</span><span class="note">${N(a.impressions)} impr · ${N(a.clicks)} clicks</span></div>
+        ${posBar(pos(a), SCOLOR[a.r.site]).replace('class="posbar"', 'class="posbar wide"')}<div class="tl"><span>#1</span><span>Position ${POS(pos(a))}</span><span>#20</span></div></div>`).join('') || '<p class="empty">Nothing in striking distance for this selection</p>'}</div></section>`;
+
+    const plabel = u => { try { const x = new URL(u); return (st.site ? '' : x.host.replace(/^www\./, '')) + x.pathname; } catch { return u; } };
+    const pg = [...gscAgg(ctx.ftype ? C.pages.filter(r => pageType(r.page) === ctx.ftype) : C.pages, r => r.page).values()].sort((a, b) => b.clicks - a.clicks).slice(0, 6);
+    const pmax = pg[0]?.clicks || 1;
+    const pagesCard = `<section class="panel"><div class="ph"><h2>Top pages</h2><button type="button" class="linkbtn" data-go="pages">All pages →</button></div>
+      <ol class="bars">${pg.map(a => `<li><span class="bl">${plink(a.k, plabel(a.k))}<i style="width:${(a.clicks / pmax * 100).toFixed(1)}%;background:${SCOLOR[a.r.site] || 'var(--brand)'}"></i></span><b>${N(a.clicks)}</b><span class="note" title="Average position">#${POS(pos(a))}</span></li>`).join('') || '<li class="empty">No pages</li>'}</ol></section>`;
+    const cs = [...gscAgg(C.markets, r => String(r.country).toLowerCase()).values()].sort((a, b) => b.clicks - a.clicks).slice(0, 6), cmax = cs[0]?.clicks || 1;
+    const ctyCard = `<section class="panel"><div class="ph"><h2>Where searchers are</h2><button type="button" class="linkbtn" data-go="markets">Markets →</button></div>
+      <ol class="cbars">${cs.map(a => `<li><span>${esc(COUNTRY[a.k] || a.k.toUpperCase())}</span><span class="cb" aria-hidden="true"><i style="width:${(a.clicks / cmax * 100).toFixed(1)}%"></i></span><b>${N(a.clicks)}</b></li>`).join('') || '<li class="empty">No country data</li>'}</ol></section>`;
 
     const chAgg = rows => { const m = new Map(); rows.forEach(r => { const a = m.get(r.channel) || { k: r.channel, sessions: 0, engaged: 0, keyEvents: 0 }; a.sessions += +r.sessions || 0; a.engaged += +r.engaged || 0; a.keyEvents += +r.keyEvents || 0; m.set(r.channel, a); }); return m; };
     const cc = chAgg(C.ga4), cp = chAgg(Pv.ga4), allS = sum(C.ga4, 'sessions');
@@ -343,8 +413,12 @@ function start(data, getPaid){
 
     const typeAgg = gscAgg(C.pages, r => pageType(r.page)), typeAll = tot(C.pages);
     const types = `<section class="panel"><div class="ph"><h2>Clicks by page type</h2><p class="note">Which kinds of pages bring organic traffic</p></div><div class="sstats">${['Home', 'Landing', 'Blog', 'Site page'].map(t => { const a = typeAgg.get(t) || { clicks: 0 }; return `<div class="stat"><span class="lbl">${t === 'Site page' ? 'Other pages' : t}</span><b>${N(a.clicks)}</b><span class="note">${P(a.clicks / typeAll.clicks)} of clicks</span></div>`; }).join('')}</div></section>`;
-    return `<section class="panel"><div class="ph"><h2>${({ clicks: 'Clicks from Google', impressions: 'Impressions in Google results', conversions: 'Conversions from organic search' })[st.metric]} per day</h2><div class="tools">${seg('metric', [['clicks', 'Clicks'], ['impressions', 'Impressions'], ['conversions', 'Conversions']])}<p class="note">${conv ? 'GA4 key events from Organic Search sessions · lags about 1 day' : 'Search Console · data lags about 2 days'}</p></div></div><div class="chart"><canvas id="trend"></canvas></div></section>${types}
-      ${siteTbl}${ctx.ftype ? '' : chTbl}`;
+    const title = ({ clicks: 'Clicks from Google', impressions: 'Impressions in Google results', conversions: 'Conversions from organic search' })[st.metric] + ' per day';
+    return `<section class="panel"><div class="ph"><div><h2>${title}</h2><p class="note">${conv ? 'GA4 key events from Organic Search sessions · lags about 1 day' : 'Search Console · data lags about 2 days'}${chips ? ' · click a site to hide its line' : ''}</p></div>
+      <div class="tools">${seg('metric', [['clicks', 'Clicks'], ['impressions', 'Impressions'], ['conversions', 'Conversions']])}${chips}</div></div>
+      <div class="chart"><canvas id="trend"></canvas></div>${cards}</section>
+      <div class="grid2">${ctx.ftype ? '' : strikeCard}<div class="stack">${pagesCard}${ctx.ftype ? '' : ctyCard}</div></div>
+      ${types}${ctx.ftype ? '' : chTbl}`;
   }
 
   // ── Pages ──
@@ -384,25 +458,41 @@ function start(data, getPaid){
     const all = [...cur.values()].map(a => ({ ...a, brand: BRAND_RE.test(a.r.query) }));
     const brand = all.filter(a => a.brand), non = all.filter(a => !a.brand);
     const bc = brand.reduce((s, a) => s + a.clicks, 0), nc = non.reduce((s, a) => s + a.clicks, 0);
-    const strike = non.filter(a => pos(a) >= 4 && pos(a) <= 20 && a.impressions >= 20).sort((a, b) => b.impressions - a.impressions);
     const qs = all.filter(a => QUESTION_RE.test(a.r.query));
-    const stats = `<section class="panel"><div class="sstats">
-      <div class="stat"><span class="lbl">Non-brand clicks</span><b>${N(nc)}</b></div>
-      <div class="stat"><span class="lbl">Non-brand share</span><b>${P(nc / (nc + bc))}</b></div>
-      <div class="stat"><span class="lbl">Brand clicks</span><b>${N(bc)}</b></div>
-      <div class="stat"><span class="lbl">Striking distance</span><b>${N(strike.length)}</b></div>
-      <div class="stat"><span class="lbl">Question searches</span><b>${N(qs.length)}</b></div></div></section>`;
+    const keepQ = q => st.brand === 'brand' ? BRAND_RE.test(q) : st.brand === 'nonbrand' ? !BRAND_RE.test(q) : true;
+    const base = all.filter(a => keepQ(a.r.query));
+    const inBand = (a, b) => pos(a) >= b[2] && pos(a) < b[3];
+
+    // Ranking bands: how many queries sit at each depth; a click filters the table.
+    const bands = BANDS.map(b => { const rs = base.filter(a => inBand(a, b)); return { b, n: rs.length, clicks: rs.reduce((s, a) => s + a.clicks, 0) }; });
+    const bn = bands.reduce((s, x) => s + x.n, 0) || 1;
+    const scope = st.brand === 'brand' ? 'brand queries' : st.brand === 'nonbrand' ? 'non-brand queries' : 'queries';
+    const bandPanel = `<section class="panel"><div class="ph"><div><h2>Where ${scope} rank</h2><p class="note">Click a band to filter the table · page 1 = positions 1–10</p></div>
+      <p class="note">Non-brand ${N(nc)} clicks (${P(nc / (nc + bc))}) · brand ${N(bc)} · ${N(qs.length)} question searches</p></div>
+      <div class="bandbar" aria-hidden="true">${bands.map(x => `<i style="width:${(x.n / bn * 100).toFixed(2)}%;background:${x.b[4]}"></i>`).join('')}</div>
+      <div class="bands">${bands.map(x => `<button type="button" class="band${st.band === x.b[0] ? ' on' : ''}" data-band="${x.b[0]}" aria-pressed="${st.band === x.b[0]}"><span class="bl"><i style="background:${x.b[4]}"></i>${x.b[1]}</span><b>${N(x.n)} <small>queries</small></b><span class="note">${N(x.clicks)} clicks</span></button>`).join('')}</div></section>`;
+
+    let movers = '';
+    if (hasPrev) {
+      const ks = new Map(); [...prev.values(), ...cur.values()].filter(a => keepQ(a.r.query)).forEach(a => ks.set(a.k, a.r));
+      const ch = [...ks].map(([k, r]) => { const c = cur.get(k), p = prev.get(k); return { r, d: (c?.clicks || 0) - (p?.clicks || 0), pc: pos(c), pp: pos(p) }; });
+      const up = ch.filter(x => x.d > 0).sort((a, b) => b.d - a.d).slice(0, 5), dn = ch.filter(x => x.d < 0).sort((a, b) => a.d - b.d).slice(0, 5);
+      const li = x => `<li data-find-q="${esc(x.r.query)}" title="${esc(x.r.query)}"><span>${siteDot(x.r.site)}${esc(x.r.query)}</span><span class="mv"><b class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : '−'}${N(Math.abs(x.d))}</b> <span class="note">pos ${POS(x.pp)} → ${POS(x.pc)}</span></span></li>`;
+      movers = `<section class="panel"><div class="ph"><h2>Biggest movers</h2><p class="note">Change in clicks vs prior period · click a query to find it below</p></div>
+        <div class="movers"><div><h3>Gaining</h3><ol>${up.map(li).join('') || '<li><span>None</span></li>'}</ol></div><div><h3>Losing</h3><ol>${dn.map(li).join('') || '<li><span>None</span></li>'}</ol></div></div></section>`;
+    }
+
     const qcell = { l: 'Query', f: a => siteDot(a.r.site) + esc(a.r.query), t: a => a.r.query };
-    const strikeTbl = table('strike', 'Striking distance', 'Non-brand queries at position 4–20: a push could reach the top 3', [
-      qcell, { l: 'Impressions', f: a => N(a.impressions) }, { l: 'Clicks', f: a => N(a.clicks) }, { l: 'Position', f: a => POS(pos(a)) }, { l: 'CTR', f: a => P(ctr(a)) },
-    ], strike, { limit: 15 });
-    const q = st.q.queries.trim().toLowerCase();
-    let list = st.brand === 'brand' ? brand : st.brand === 'nonbrand' ? non : all;
+    const q = st.q.queries.trim().toLowerCase(), band = BANDS.find(b => b[0] === st.band);
+    let list = base;
+    if (band) list = list.filter(a => inBand(a, band));
     if (q) list = list.filter(a => a.r.query.toLowerCase().includes(q));
     list = list.slice().sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
     const tools = `<div class="tools">${seg('brand', [['nonbrand', 'Non-brand'], ['brand', 'Brand'], ['', 'All']])}
+      ${band ? `<button type="button" class="chip" data-band="${band[0]}" aria-pressed="true" aria-label="Clear the ${esc(band[1])} filter">${esc(band[1])} ✕</button>` : ''}
       <input type="search" id="q-queries" data-q="queries" placeholder="Find a query" value="${esc(st.q.queries)}" aria-label="Find a query"></div>`;
-    return stats + strikeTbl + `${table('queries', 'Search queries', list.length.toLocaleString('en-US') + ' queries · anonymised queries are not reported by Google', [qcell, ...gscCols(hasPrev, prev)], list, { limit: 15, tools })}`;
+    const note = list.length.toLocaleString('en-US') + ' queries' + (band ? ' · ' + band[1] : '') + ' · click a column to sort · anonymised queries are not reported by Google';
+    return bandPanel + movers + table('queries', 'Search queries', note, [qcell, ...gscCols(hasPrev, prev)], list, { limit: 15, tools });
   }
 
   // ── Markets ──

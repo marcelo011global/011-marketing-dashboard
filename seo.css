@@ -1,0 +1,88 @@
+/* SEO page (seo.html) on top of sales.css: grouped sub-tabs, KPI cards, site cards, position tracks, ranking bands. */
+.panel{border-radius:16px;padding:18px 20px}
+
+/* Sub-tabs, in groups */
+#views{display:flex;flex-wrap:wrap;gap:6px 18px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:14px;border-bottom:1px solid var(--line)}
+#views .vgroup{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
+#views .vg{font:600 10.5px/1 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--fg3);padding:0 6px 0 6px}
+#views a{font:500 13px/1 var(--body);color:var(--fg2);text-decoration:none;border-radius:8px;padding:9px 11px;min-height:34px;display:inline-flex;align-items:center;white-space:nowrap;border:0}
+#views a:hover{background:var(--sunk);color:var(--fg)}
+#views a.active{background:var(--fg);color:var(--bg)}
+#views a .pill{margin-left:6px;padding:2px 6px}
+
+/* Filters */
+#preset button{white-space:nowrap}
+.filters{border-bottom:0;padding-block:2px}
+
+/* KPI cards */
+#kpis.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;background:none;border:0;border-radius:0;overflow:visible}
+#kpis .kpi{border:1px solid var(--line);border-radius:14px;padding:16px 18px;gap:6px;align-content:start}
+#kpis .kpi .v{font:650 clamp(22px,2.2vw,28px)/1.05 var(--body);letter-spacing:-.02em}
+#kpis .kpi.lead{grid-column:span 2;background:#18181B;border-color:#18181B;color:#fff;padding:18px 20px}
+#kpis .kpi.lead .lbl{color:#D4D4D8}
+#kpis .kpi.lead .v{color:#fff;font-size:clamp(30px,3.4vw,42px)}
+#kpis .kpi.lead .up{color:#86EFAC}#kpis .kpi.lead .down{color:#FCA5A5}
+#kpis .kh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#kpis .kn{font-size:12px;color:#A1A1AA}
+.spark{width:100%;height:52px;display:block}
+.spark polygon{fill:var(--brand);fill-opacity:.2}
+.spark polyline{fill:none;stroke:var(--brand);stroke-width:2}
+@media (max-width:560px){#kpis .kpi.lead{grid-column:1/-1}}
+
+/* Overview: chart header, site cards */
+.panel .ph .tools .chip{min-height:34px}
+.scards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.scard{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:8px;min-width:0}
+.sch{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+.scv{font-size:13px;color:var(--fg2)}.scv b{font:650 22px/1 var(--body);color:var(--fg);letter-spacing:-.02em}
+.scard dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin:0}
+.scard dl div{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;min-width:0}
+.scard dt{color:var(--fg3)}.scard dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.share{height:6px;border-radius:3px;background:var(--sunk);overflow:hidden}.share i{display:block;height:100%;border-radius:3px}
+.stack{display:grid;gap:20px;align-content:start;min-width:0}
+
+/* Position on a #1–#20 track (green zone = top 3) */
+.posbar{position:relative;display:inline-block;width:64px;height:6px;border-radius:3px;background:var(--sunk);vertical-align:middle}
+.posbar .top3{position:absolute;left:0;top:0;bottom:0;width:10.5%;background:var(--good-soft);border-radius:3px 0 0 3px}
+.posbar i{position:absolute;top:50%;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--surface);border:2.5px solid var(--fg2);box-sizing:border-box}
+.posbar.wide{display:block;width:100%;height:10px;border-radius:5px}
+.posbar.wide i{width:16px;height:16px;margin:-8px 0 0 -8px;border-width:3px}
+.posc{display:inline-flex;align-items:center;gap:8px}
+.strike{display:grid}
+.sk{display:grid;gap:6px;padding:10px 6px;border-top:1px solid var(--line);border-radius:8px}
+.sk:hover{background:var(--bg)}
+.skh{display:flex;justify-content:space-between;gap:12px;font-size:14px;min-width:0}
+.skq{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.skh .note{white-space:nowrap}
+.tl{display:flex;justify-content:space-between;font-size:11px;color:var(--fg3)}
+
+/* Bar lists */
+.bars,.cbars{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.bars li{display:grid;grid-template-columns:minmax(0,1fr) 64px 48px;gap:10px;align-items:center;padding:6px;border-radius:8px;font-size:13px}
+.bars li:hover{background:var(--bg)}
+.bars .bl{display:grid;gap:5px;min-width:0}
+.bars .bl a,.bars .bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bars .bl i{display:block;height:4px;border-radius:2px;opacity:.85}
+.bars b,.cbars b{text-align:right;font:500 13px var(--mono)}
+.bars .note{text-align:right}
+.cbars li{display:grid;grid-template-columns:minmax(90px,130px) minmax(0,1fr) 56px;gap:10px;align-items:center;font-size:13px}
+.cbars .cb{height:16px;border-radius:5px;background:var(--sunk);overflow:hidden}
+.cbars .cb i{display:block;height:100%;background:var(--slate);border-radius:5px}
+
+/* Queries: ranking bands */
+.bandbar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--sunk)}
+.bandbar i{display:block;height:100%}
+.bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.band{font:inherit;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:12px 14px;cursor:pointer;display:grid;gap:4px;color:var(--fg)}
+.band:hover{border-color:var(--fg2)}
+.band.on{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
+.band .bl{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--fg2)}
+.band .bl i{width:10px;height:10px;border-radius:3px}
+.band b{font:650 24px/1.1 var(--body);letter-spacing:-.02em}.band b small{font:500 13px var(--body);color:var(--fg2)}
+.movers .mv{white-space:nowrap}
+.movers li span:first-child{display:inline-flex;align-items:center}
+
+/* Sortable headers */
+th .thb{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;white-space:nowrap}
+th .thb:hover,th .thb.on{color:var(--fg)}
+tbody tr:hover{background:var(--bg)}
