@@ -5,3 +5,7 @@ sales-preview.json
 
 # Local-only report preview data (synthetic)
 preview-data/
+
+# Search Console AI exports for the SEO suggestions run (local only)
+inputs/gsc-ai/*
+!inputs/gsc-ai/README.md

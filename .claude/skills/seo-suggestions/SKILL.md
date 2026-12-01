@@ -11,9 +11,10 @@ dashboard's **Suggestions** tab. The in-house marketing team reads them and does
 decision with the evidence behind it, not an essay.
 
 - **SEO**: rank higher and win more clicks in Google and Bing (titles, descriptions, content, internal links, technical fixes, speed).
-- **GEO** (generative engine optimisation): get cited and linked by AI assistants (ChatGPT, Perplexity, Gemini, Copilot, Claude):
-  clear factual statements, comparison and pricing tables, up-to-date facts, entity clarity (who 011 Global / VNUMBER / GlobuSIM are),
-  structured data, crawlable pages, no staging hosts leaking.
+- **GEO** (generative engine optimisation): get cited and linked by AI answers: Google AI Overviews and AI Mode, and assistants
+  (ChatGPT, Perplexity, Gemini, Copilot, Claude). Clear factual statements, comparison and pricing tables, up-to-date facts, entity
+  clarity (who 011 Global / VNUMBER / GlobuSIM are), indexable and crawlable pages, no staging hosts leaking. Follow **Google AI
+  features** under House rules: Google says no special markup or AI rewrite is needed, so GEO here means better, original, indexable pages.
 - **AEO** (answer engine optimisation): win featured snippets, People-also-ask and voice answers for question searches:
   a direct 40–60 word answer under a question heading, FAQ blocks with FAQPage schema, HowTo steps, concise definitions.
 
@@ -23,13 +24,17 @@ Work in `~/011-marketing-dashboard`. The key is `~/.config/011/seo-suggestions-s
 
 1. `node tools/seo-agent.mjs digest --out <scratch>/digest.json`, then read the file. (Add `--preview` to rehearse on the synthetic
    preview data; `--month YYYY-MM` for another month. Default: the last full month vs the month before.)
-2. Read the live pages behind your strongest candidates (top 8–12): fetch the URL and look at the real `<title>`,
+2. Optional Search Console AI input: if `inputs/gsc-ai/` has files (exports of Performance → *Search generative AI features*, or
+   notes/screenshots of Insights → *Generative AI features* query groups), use the newest month's files. They are not in the API, so
+   this is the only source of Google AI Overviews / AI Mode clicks, CTR, query groups and impression share. If the folder is empty, say
+   "no Search Console AI export" in the report and carry on.
+3. Read the live pages behind your strongest candidates (top 8–12): fetch the URL and look at the real `<title>`,
    meta description, H1/H2s, the first paragraph, FAQ blocks and JSON-LD. Never suggest a title or answer for a page
    you have not read. If a page will not load, say so in `why` instead of guessing its content.
-3. Write 8–15 suggestions to `<scratch>/suggestions.json` (format below). Quality over count; fewer is fine.
-4. `node tools/seo-agent.mjs save <scratch>/suggestions.json` (validates, then writes `mkt_seoSuggestions/latest`
+4. Write 8–15 suggestions to `<scratch>/suggestions.json` (format below). Quality over count; fewer is fine.
+5. `node tools/seo-agent.mjs save <scratch>/suggestions.json` (validates, then writes `mkt_seoSuggestions/latest`
    and a dated copy in `mkt_seoSuggestHistory`). Fix and re-run if validation fails.
-5. Report in 3–5 lines: how many, the top three, anything blocked (pages that would not load, data missing).
+6. Report in 3–5 lines: how many, the top three, anything blocked (pages that would not load, data missing).
 
 ## What to look for (digest field → typical suggestion)
 
@@ -45,6 +50,8 @@ Work in `~/011-marketing-dashboard`. The key is `~/.config/011/seo-suggestions-s
 | `auditIssues` | errors, noindex, not indexed, title/description length, H1, alt, thin | SEO: fix, highest `clicks28` first; group many small ones into one suggestion per site |
 | `speedIssues` | performance under 50, slow field data | SEO: the specific fix for the worst metric (LCP image, CLS, INP) on that page |
 | `markets` | countries with high impressions but weak CTR/position | SEO/GEO: localised page or section (language, currency, local number formats) |
+| `inputs/gsc-ai/` pages | pages with high AI-features CTR vs pages with impressions but few clicks | GEO: copy what the high-CTR page does (direct answer, table, facts) onto the weak one |
+| `inputs/gsc-ai/` query groups | trending-up groups; core topics (virtual number, Israel number, eSIM, calls/recharge per corridor) with impression share under 40% | GEO: refresh the page for that topic (out-of-date facts, missing answer) or create the missing page |
 | `earlierSuggestions`, `openFromLastRun` | done / dismissed / still open | Never repeat a dismissed key. Keep still-valid open ones (same `key`, refreshed numbers). Do not re-suggest done ones unless the numbers show it did not work, then say so. |
 
 Impact: **High** = clearly measurable gain on a page or query with real volume (or a leak/indexing problem on a page that matters);
@@ -64,6 +71,14 @@ a page refresh), **Big** (a new page or a template change). Order the file High 
 - Nothing is off-limits to suggest (prices, plans, legal copy, names included), but flag anything with business or legal risk in `why`.
 - Brand queries (VNumber, 011, GlobuSIM) are not opportunities; work on non-brand.
 - Numbers in `why` come from the digest or the live page only. No estimates presented as data; a forecast must say "estimate".
+- **Google AI features** (Google's AI optimisation guide, updated 2026-12-01). To appear in AI Overviews / AI Mode a page only needs to
+  be indexed and eligible for a normal snippet. Do **not** suggest llms.txt, "chunking" pages for AI, rewriting copy for AI, AI-only
+  markup or schema "for AI", or buying/planting mentions: Google says none of these are needed, and mass-produced pages for query
+  variants risk the scaled-content-abuse policy (never suggest many near-identical city/country pages). Structured data is still fine to
+  suggest, but justify it with rich results (FAQ, Product, Organization, Breadcrumb), not AI. What counts: original, people-first content
+  that answers the question, crawlability (robots.txt, noindex, nosnippet / max-snippet blocks on pages that should show), page
+  experience, no duplicates, image/video SEO, and an up-to-date Google Business Profile and Merchant Center feed where they apply.
+  Blocking AI crawlers in robots.txt (as on lp.vnumber.com) is a business decision: present it as one, with what it costs in citations.
 - Write for the in-house team: plain English, one decision per suggestion, the exact text when it is text (titles, descriptions, answers).
 
 ## suggestions.json
