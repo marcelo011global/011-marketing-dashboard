@@ -20,9 +20,10 @@ var META = {
   TOKEN: PropertiesService.getScriptProperties().getProperty('META_TOKEN'),
   FIRESTORE: 'projects/telecom-deals-f155b/databases/(default)/documents',
   // One entry per Meta ad account. marketId must match a market in the dashboard
-  // ('il' Israel, 'br' Brazil). accountId: the number from Ads Manager, no "act_".
+  // ('il' Israel, 'br' Brazil, 'vn' VNUMBER). accountId: the number from Ads Manager, no "act_".
   ACCOUNTS: [
     { marketId: 'il', accountId: '584900745480085' },   // 011 Global Israel
+    { marketId: 'vn', accountId: '1481626190776318' },  // IP_VNUMBER (owned by InPulse Digital, shared to the 011Global portfolio)
     { marketId: 'br', accountId: 'REPLACE_BRAZIL_META_ACCOUNT_ID' },   // not found yet in the 011Global portfolio
   ],
 };

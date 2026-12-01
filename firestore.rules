@@ -1,15 +1,26 @@
-// Marketing dashboard (mkt_*) access rules: the half of access.js that actually protects data.
-// Firestore has ONE rules file for the whole project (deals.011telecom.com shares it), so this
-// block is merged into the project's rules in the Firebase console, next to the deals rules.
-// Any existing catch-all (match /{document=**}) must skip mkt_* collections, or it would
-// re-open them to every signed-in user: rules are OR-ed, the most permissive match wins.
+// Firestore rules for the WHOLE project telecom-deals-f155b. One rules file serves every app on it:
+//   - Marketing dashboard (marketing.011telecom.com, this repo): mkt_* collections, per-page access.
+//   - Deals dashboard (deals.011telecom.com, ~/011-deals-dashboard): everything else, staff access.
+// Paste this whole file into Firebase console → Firestore → Rules (see docs/FIRESTORE_RULES_PUBLISH.md).
+//
+// Rules are OR-ed: if ANY match allows a request it goes through. That is why the deals catch-all
+// at the bottom must skip mkt_* collections, or it would re-open them to every signed-in user.
 //
 // mkt_access/{email lowercase} = { role: 'admin' | 'marketing' | 'seo' | 'finance' | 'custom', pages: [...] }
 // Page keys: sales, vnumber, subscribers, recharge, globusim, seo, paid (see access.js PAGES).
-// The Apps Script syncs write with Google OAuth (IAM), which bypasses these rules.
+// Apps Script syncs (Drive, Freshdesk, rates, reports, SEO) and the seo-suggestions service account
+// call Firestore with Google OAuth / IAM, which bypasses these rules entirely.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ── Shared ──
+    // Company staff, as the old catch-all: signed in with an @011global.com / @011telecom.com email.
+    function staff() {
+      return request.auth != null && request.auth.token.email is string
+        && (request.auth.token.email.lower().matches('.*@011global\\.com')
+            || request.auth.token.email.lower().matches('.*@011telecom\\.com'));
+    }
 
     // ── Marketing dashboard ──
     function mktSignedIn() { return request.auth != null && request.auth.token.email is string; }
@@ -17,10 +28,17 @@ service cloud.firestore {
     function mktAccPath() { return /databases/$(database)/documents/mkt_access/$(mktMe()); }
     function mktAcc() { return get(mktAccPath()).data; }
     function mktHas() { return mktSignedIn() && exists(mktAccPath()); }
-    function mktAdmin() { return mktHas() && mktAcc().role == 'admin'; }
-    function mktCan(pages) { return mktHas() && (mktAcc().role == 'admin' || mktAcc().pages.hasAny(pages)); }
+    // Lock-out guard: the owner is always admin, even if his mkt_access entry is missing or edited.
+    // (access.js's "Make me admin" bootstrap can't write mkt_access once these rules are live.)
+    function mktOwner() {
+      return mktSignedIn() && mktMe() == 'marcelo@011global.com' && request.auth.token.email_verified == true;
+    }
+    function mktAdmin() { return mktOwner() || (mktHas() && mktAcc().role == 'admin'); }
+    function mktCan(pages) {
+      return mktOwner() || (mktHas() && (mktAcc().role == 'admin' || mktAcc().pages.hasAny(pages)));
+    }
 
-    // Who can see what: each person reads their own entry; admins manage everyone (users.html).
+    // Who can see what: each person reads their own entry; admins list and manage everyone (users.html).
     match /mkt_access/{email} {
       allow read: if mktSignedIn() && (email == mktMe() || mktAdmin());
       allow write: if mktAdmin();
@@ -35,11 +53,11 @@ service cloud.firestore {
     match /mkt_subs/{d}      { allow read: if mktCan(['subscribers']); }
     match /mkt_mr/{d}        { allow read: if mktCan(['recharge', 'sales', 'vnumber']); }
     match /mkt_sims/{d}      { allow read: if mktCan(['globusim', 'sales', 'vnumber']); }
-    // SEO sync: every mkt_seo* collection
+    // SEO sync: every mkt_seo* collection (incl. mkt_seoSuggestions / mkt_seoSuggestHistory, written by the service account)
     match /{coll}/{d} {
       allow read: if coll.matches('mkt_seo.*') && mktCan(['seo']);
     }
-    // SEO Suggestions tab: staff mark a suggestion done / dismissed (the weekly skill run writes the list itself with a service account)
+    // SEO Suggestions tab: staff mark a suggestion done / dismissed
     match /mkt_seoSuggestStatus/{d} { allow write: if mktCan(['seo']); }
     // Paid media. Ad spend (markets + daily stats) is also read by VNUMBER for CPA.
     match /mkt_markets/{d}         { allow read: if mktCan(['paid', 'vnumber']); }
@@ -52,7 +70,22 @@ service cloud.firestore {
     match /mkt_sampleDecisions/{d} { allow read, write: if mktCan(['paid']); }
     match /mkt_sampleActivity/{d}  { allow read, write: if mktCan(['paid']); }
 
-    // ── Deals dashboard and everything else: the project's existing rules go here ──
-    // (merged in the console; a catch-all must add: && !coll.matches('mkt_.*'))
+    match /{coll}/{document=**} {
+      // ── Deals dashboard ──
+      // Every collection deals.011telecom.com reads or writes from the browser (grep of index.html,
+      // 2026-11-29), plus `transactions` (legacy). Same access as before: any company staff account.
+      // `mktSellDestinations` is a deals collection: no underscore, so it is NOT an mkt_* name.
+      allow read, write: if staff() && coll in [
+        'deals', 'reportRows', 'reportDates', 'reportDailyAgg', 'dealRouteAgg', 'overviewSummary', 'transactions',
+        'partners', 'partnerLogEntries', 'partnerOpenItems', 'accountManagers',
+        'vendors', 'vendorAccounts', 'vendorRates', 'rateLogs', 'pushLists',
+        'customDestinations', 'mktSellDestinations', 'freshdeskTickets'
+      ];
+
+      // ── Everything else (the old catch-all, narrowed) ──
+      // Keeps staff access to any collection not listed above, so nothing in the deals app breaks if a
+      // collection was missed or added later. It must never cover mkt_* collections.
+      allow read, write: if staff() && !coll.matches('mkt_.*');
+    }
   }
 }

@@ -83,7 +83,9 @@ market's Google Ads account is converted correctly.
    the `adwords` scope is unused here and can be removed), link the same Cloud
    project number 182881118188.
 2. Script properties: `META_TOKEN` = the token.
-3. `META.ACCOUNTS` has Israel (584900745480085); add Brazil when known (accounts without an ID are skipped).
+3. `META.ACCOUNTS` has Israel (584900745480085) and VNUMBER (IP_VNUMBER, 1481626190776318, market `vn`; owned by the
+   agency InPulse Digital, so the system user can only be given it if the account is shared to the 011Global portfolio);
+   add Brazil when known (accounts without an ID are skipped).
 4. Run `testConnection`, then `backfill`, then `installDailyTrigger` (runs ~3am).
 
 
