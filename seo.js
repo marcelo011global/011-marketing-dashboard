@@ -384,13 +384,13 @@ function start(data, getPaid){
     if (so && cols[so.i]?.s) { const f = cols[so.i].s, dir = so.asc ? 1 : -1; list = list.slice().sort((a, b) => ((f(a) ?? Infinity) - (f(b) ?? Infinity)) * dir || b.clicks - a.clicks); }
     const lim = opts.limit || 15, open = st.open[id], shown = open ? list : list.slice(0, lim);
     const th = (c, i) => {
-      if (!c.s) return `<th>${esc(c.l)}</th>`;
+      if (!c.s) return `<th${c.left ? ' class="tx"' : ''}>${esc(c.l)}</th>`;
       const on = so && so.i === i, sort = on ? (so.asc ? 'ascending' : 'descending') : 'none';
       return `<th aria-sort="${sort}"><button type="button" class="thb${on ? ' on' : ''}" data-sort="${id}:${i}" data-asc="${c.asc ? 1 : 0}">${esc(c.l)}<span aria-hidden="true">${on ? (so.asc ? ' ↑' : ' ↓') : ''}</span></button></th>`;
     };
     return `<section class="panel"${opts.wide ? ' style="grid-column:1/-1"' : ''}><div class="ph"><h2>${esc(title)}</h2><p class="note">${esc(note)}</p></div>${opts.tools || ''}
       <div class="tbl"><table><thead><tr>${cols.map(th).join('')}</tr></thead>
-      <tbody>${shown.length ? shown.map(r => `<tr>${cols.map((c, i) => `<td${i === 0 ? ` class="name" title="${esc(c.t ? c.t(r) : '')}"` : c.cls && c.cls(r) ? ` class="${c.cls(r)}"` : ''}>${c.f(r)}</td>`).join('')}</tr>`).join('')
+      <tbody>${shown.length ? shown.map(r => `<tr>${cols.map((c, i) => `<td${i === 0 ? ` class="name" title="${esc(c.t ? c.t(r) : '')}"` : c.left ? ' class="tx"' : c.cls && c.cls(r) ? ` class="${c.cls(r)}"` : ''}>${c.f(r)}</td>`).join('')}</tr>`).join('')
         : `<tr><td colspan="${cols.length}" class="empty">Nothing for this selection</td></tr>`}</tbody></table></div>
       ${list.length > lim ? `<button class="more" type="button" data-more="${id}">${open ? 'Show top ' + lim : 'Show all ' + list.length.toLocaleString('en-US')}</button>` : ''}</section>`;
   }
@@ -1039,7 +1039,7 @@ function start(data, getPaid){
     const synced = data.tracking?.synced ? ' Updated ' + new Date(data.tracking.synced).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + '.' : '';
     return stats([['Open issues', N(al.length), false, '', 'most severe first'], ['High', N(n('High')), n('High') > 0], ['Medium', N(n('Medium'))], ['Low', N(n('Low'))], ['Tracking', tc.length ? (tBad ? N(tBad) + ' off' : 'OK') : '—', tBad > 0, '', tc.length ? 'purchases recorded vs real orders' : 'no data yet'], ['Categories', N(cats)]])
       + (tc.length ? table('tracking', 'Tracking check', 'Purchases recorded by GA4 and Google Ads per 100 real web orders (Reports API), last complete days vs the 28 days before. Only a change matters: the two never match 1:1.' + synced, [
-        { l: 'Site', f: o => siteDot(o.site) + esc(o.site) }, { l: 'Check', f: o => esc(o.check) }, { l: 'Days', f: o => shortDate(o.ws) + '–' + shortDate(o.end) },
+        { l: 'Site', f: o => siteDot(o.site) + esc(o.site) }, { l: 'Check', f: o => esc(o.check), left: true }, { l: 'Days', f: o => shortDate(o.ws) + '–' + shortDate(o.end), left: true },
         { l: 'Web orders', f: o => N(o.w.real) }, { l: 'Recorded', f: o => N(o.w.sig) },
         { l: 'Per 100 orders', f: o => per100(o.rw) }, { l: 'Usual', f: o => per100(o.rb) },
         { l: 'Status', f: o => pill(o.status, tCls[o.status] || 'p-sleep') }], tc, { limit: 20 }) : '')

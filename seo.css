@@ -112,3 +112,7 @@ tbody tr:hover{background:var(--bg)}
 .sg-foot .note{margin-right:auto}
 .sg-foot .btn{min-height:36px;padding:8px 14px}
 .btn.sg-done{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+
+/* Text columns in data tables (e.g. Alerts → Tracking check): body font, left-aligned */
+th.tx,td.tx{text-align:left}
+td.tx{font-family:var(--body)}
