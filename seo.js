@@ -19,6 +19,7 @@
 // Weekly snapshots (one doc 'latest' each, {cols, rows, syncedAt}):
 //   mkt_seoAudit/latest  on-page checks + URL Inspection for top and new pages
 //   mkt_seoSpeed/latest  PageSpeed Insights (Lighthouse + field data), mobile and desktop
+//   mkt_seoTracking/latest  daily web orders (Reports API) vs GA4 / Google Ads purchases → Alerts' tracking check
 // Paid vs organic also reads mkt_markets + mkt_dailyStats (the Ads/Meta syncs), on first open.
 // Views (hash): overview · pages · blog · landing · queries · markets · new · technical · speed · ai · paid · alerts
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -41,7 +42,7 @@ const allowedEmail = e => ALLOWED.some(d => (e || '').toLowerCase().endsWith(d))
 const COLLS = { daily: 'mkt_seoDaily', pages: 'mkt_seoPages', queries: 'mkt_seoQueries', markets: 'mkt_seoMarkets', pageCountry: 'mkt_seoPageCountry', ga4: 'mkt_seoGa4', ai: 'mkt_seoAi', landing: 'mkt_seoLanding', dailyType: 'mkt_seoDailyType', ga4Type: 'mkt_seoGa4Type',
   vnEnroll: 'mkt_vnEnroll',   // VNUMBER enrollments (Reports API sync); affiliate seo-* = sale from an SEO page
   bingDaily: 'mkt_seoBingDaily', bingQueries: 'mkt_seoBingQueries', bingPages: 'mkt_seoBingPages' };
-const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed' };
+const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed', tracking: 'mkt_seoTracking' };
 const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }];
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
@@ -947,8 +948,58 @@ function start(data, getPaid){
   }
 
   // ── Alerts ──
+  // ── Tracking check: does GA4 / Google Ads still record purchases? ──
+  // Each site's recorded purchases per web order (Reports API, creator mobile_site) over the last few complete
+  // days, against the same ratio in the 28 days before. Counts never match 1:1 (attribution, app orders,
+  // renewals), so only a change in the ratio is flagged. Ads conversions are by click date and revised for
+  // days, so that check ends a day earlier.
+  const TRACK_SIGS = [
+    { k: 'ga4', real: 'orders', l: 'GA4 purchases', lag: 2 },
+    { k: 'ads', real: 'orders', l: 'Google Ads purchases', lag: 3 },
+    { k: 'ga4Mr', real: 'mrOrders', l: 'GA4 recharge purchases', lag: 2 },
+  ];
+  const addDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const shortDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const per100 = v => isFinite(v) ? N(v * 100) : '—';
+  function trackCheck(){
+    const rows = data.tracking?.rows || [];
+    if (!rows.length) return [];
+    const last = rows.reduce((m, r) => /^\d{4}-\d{2}-\d{2}$/.test(r.day) && r.day > m ? r.day : m, ''), out = [];
+    if (!last) return [];
+    SITES.forEach(({ k: site }) => {
+      const by = new Map(rows.filter(r => r.site === site).map(r => [r.day, r]));
+      const tot = (f, a, b) => { let s = 0; for (let d = a; d <= b; d = addDay(d, 1)) s += +(by.get(d)?.[f]) || 0; return s; };
+      TRACK_SIGS.forEach(g => {
+        const end = addDay(last, -(g.lag - 1));
+        let n = 3; while (n < 14 && tot(g.real, addDay(end, -n + 1), end) < 20) n++;   // low-volume sites get a longer window
+        const ws = addDay(end, -n + 1), bs = addDay(ws, -28), be = addDay(ws, -1);
+        const w = { real: tot(g.real, ws, end), sig: tot(g.k, ws, end) }, b = { real: tot(g.real, bs, be), sig: tot(g.k, bs, be) };
+        if (b.real < 20) return;                     // hardly any web orders of this kind: nothing to compare
+        if (g.k === 'ads' && b.sig < 5) return;      // no Google Ads purchases for this site (no account or not used)
+        const o = { site, check: g.l, n, ws, end, w, b, rw: w.real ? w.sig / w.real : NaN, rb: b.sig / b.real, sev: null, status: 'OK' };
+        if (b.sig < 5 || o.rb < 0.1) { o.status = 'Not recorded'; o.sev = 'Low'; }   // under 10 per 100 orders: not really tracked
+        else if (w.real < 10) o.status = 'Too few orders';
+        else {
+          const rel = o.rw / o.rb;
+          if (w.sig === 0) { o.status = 'Stopped'; o.sev = 'High'; }
+          else if (rel < 0.5) { o.status = 'Far below usual'; o.sev = 'High'; }
+          else if (rel < 0.75) { o.status = 'Below usual'; o.sev = 'Medium'; }
+          else if (rel > 2) { o.status = 'Above usual'; o.sev = 'Medium'; }
+        }
+        out.push(o);
+      });
+    });
+    return out;
+  }
+  const trackIssue = o => o.status === 'Not recorded'
+    ? `Only ${N(o.b.sig)} ${o.check} in the 28 days to ${shortDate(addDay(o.ws, -1))} for ${N(o.b.real)} web orders: this purchase isn't really tracked`
+    : o.status === 'Stopped' ? `No ${o.check} recorded ${shortDate(o.ws)}–${shortDate(o.end)}, while the site took ${N(o.w.real)} web orders (usually ${per100(o.rb)} per 100 orders)`
+    : `${N(o.w.sig)} ${o.check} for ${N(o.w.real)} web orders ${shortDate(o.ws)}–${shortDate(o.end)}: ${per100(o.rw)} per 100 orders, usually ${per100(o.rb)}${o.status === 'Above usual' ? ' (double counting?)' : ''}`;
+
   function alertList({ C, Pv, hasPrev }){
     const out = [], add = (sev, site, cat, path, issue) => out.push({ sev, site, cat, path, issue });
+    let tk = []; try { tk = trackCheck(); } catch (e) { console.warn('tracking check', e); }
+    tk.filter(passSt).filter(o => o.sev).forEach(o => add(o.sev, o.site, 'Tracking', o.check, trackIssue(o)));
     if (hasPrev) {
       const sc = gscAgg(C.daily, r => r.site), sp = gscAgg(Pv.daily, r => r.site);
       sp.forEach((p, s) => { const c = sc.get(s)?.clicks || 0; if (p.clicks >= 100 && c < p.clicks * 0.8) add(c < p.clicks * 0.6 ? 'High' : 'Medium', s, 'Traffic', '(whole site)', `Clicks down ${Math.round((1 - c / p.clicks) * 100)}% vs prior period (${N(p.clicks)} → ${N(c)})`); });
@@ -980,8 +1031,19 @@ function start(data, getPaid){
     const al = ctx.alerts, n = s => al.filter(a => a.sev === s).length;
     const cls = { High: 'p-loss', Medium: 'p-low', Low: 'p-sleep' };
     const cats = [...new Set(al.map(a => a.cat))].length;
-    return stats([['Open issues', N(al.length), false, '', 'most severe first'], ['High', N(n('High')), n('High') > 0], ['Medium', N(n('Medium'))], ['Low', N(n('Low'))], ['Categories', N(cats)]])
-      + table('alerts', 'Open issues', 'Traffic drops vs prior period, staging links, broken or noindexed pages, indexing, on-page and speed issues; most severe first', [
+    let tc = []; try { tc = trackCheck().filter(passSt); } catch (e) { console.warn('tracking check', e); }
+    const tBad = tc.filter(o => o.sev === 'High' || o.sev === 'Medium').length;
+    const tCls = { OK: 'p-new', 'Too few orders': 'p-sleep', 'Not recorded': 'p-sleep', 'Below usual': 'p-low', 'Above usual': 'p-low', 'Far below usual': 'p-loss', Stopped: 'p-loss' };
+    const rank = { High: 0, Medium: 1, Low: 2 };
+    tc.sort((a, b) => (rank[a.sev] ?? 3) - (rank[b.sev] ?? 3));
+    const synced = data.tracking?.synced ? ' Updated ' + new Date(data.tracking.synced).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + '.' : '';
+    return stats([['Open issues', N(al.length), false, '', 'most severe first'], ['High', N(n('High')), n('High') > 0], ['Medium', N(n('Medium'))], ['Low', N(n('Low'))], ['Tracking', tc.length ? (tBad ? N(tBad) + ' off' : 'OK') : '—', tBad > 0, '', tc.length ? 'purchases recorded vs real orders' : 'no data yet'], ['Categories', N(cats)]])
+      + (tc.length ? table('tracking', 'Tracking check', 'Purchases recorded by GA4 and Google Ads per 100 real web orders (Reports API), last complete days vs the 28 days before. Only a change matters: the two never match 1:1.' + synced, [
+        { l: 'Site', f: o => siteDot(o.site) + esc(o.site) }, { l: 'Check', f: o => esc(o.check) }, { l: 'Days', f: o => shortDate(o.ws) + '–' + shortDate(o.end) },
+        { l: 'Web orders', f: o => N(o.w.real) }, { l: 'Recorded', f: o => N(o.w.sig) },
+        { l: 'Per 100 orders', f: o => per100(o.rw) }, { l: 'Usual', f: o => per100(o.rb) },
+        { l: 'Status', f: o => pill(o.status, tCls[o.status] || 'p-sleep') }], tc, { limit: 20 }) : '')
+      + table('alerts', 'Open issues', 'Tracking, traffic drops vs prior period, staging links, broken or noindexed pages, indexing, on-page and speed issues; most severe first', [
         { l: 'Severity', f: a => pill(a.sev, cls[a.sev]) }, { l: 'Site', f: a => siteDot(a.site) + esc(a.site) }, { l: 'Category', f: a => esc(a.cat) },
         { l: 'Page', f: a => esc(a.path) }, { l: 'Issue', f: a => esc(a.issue) }], al, { limit: 40 });
   }

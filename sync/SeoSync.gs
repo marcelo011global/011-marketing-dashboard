@@ -41,7 +41,7 @@
  *
  * Entry points: listAccess() (run first: logs what the account can read),
  * backfill() (last 16 months, Search Console's limit), dailySync() (this month and last),
- * auditSync() and speedSync() (weekly), installDailyTrigger() (run once: daily ~5am, weekly Monday ~6am / ~7am).
+ * trackingSync() (daily, at the end of dailySync), auditSync() and speedSync() (weekly), installDailyTrigger() (run once: daily ~5am, weekly Monday ~6am / ~7am).
  */
 
 var SEO = {
@@ -75,6 +75,8 @@ function dailySync() {
   if (PropertiesService.getScriptProperties().getProperty('BING_API_KEY')) {
     try { bingSync(); } catch (e) { Logger.log('Bing sync failed: ' + e.message); }
   }
+  // Tracking check (Alerts tab) also never blocks the SEO data.
+  try { trackingSync(); } catch (e) { Logger.log('Tracking check failed: ' + e.message); }
 }
 
 function installDailyTrigger() {
@@ -379,6 +381,77 @@ function call_(url, opt) {
   }
 }
 function round2_(v) { return Math.round((+v || 0) * 100) / 100; }
+
+// ───────────────────────── Tracking check ─────────────────────────
+// Daily counts for the SEO Alerts tab's tracking check (seo.js): real web orders from the Reports API
+// sync (ReportsSync.gs, runs at ~4am, before this) vs purchases as GA4 and Google Ads recorded them.
+// Counts only: no order, customer or campaign details leave the source collections.
+// mkt_seoTracking/latest rows: [day, site, orders, ga4, ads, mrOrders, ga4Mr]
+//   orders   web orders (creator mobile_site): VNumber = VNUMBER enrollments, 011 Global = new subscribers
+//            on non-Vnumber_ plans, GlobuSIM = SIM/eSIM activations
+//   ga4      GA4 'purchase' events on that site's property · ads = Google Ads purchase conversions (by click date)
+//   mrOrders web mobile recharges (011 Global) · ga4Mr = GA4 'purchase_mr' events
+// seo.js compares each recorded/real ratio with its own usual level, so the counts don't need to match 1:1.
+function trackingSync() {
+  requireScopes_();
+  var days = 75, now = new Date();
+  var from = Utilities.formatDate(new Date(now.getTime() - days * 864e5), SEO.TZ, 'yyyy-MM-dd');
+  var today = Utilities.formatDate(now, SEO.TZ, 'yyyy-MM-dd');
+  var t = {}, WEB = 'mobile_site';
+  function at(day, site) { var k = day + '|' + site; return t[k] || (t[k] = [day, site, 0, 0, 0, 0, 0]); }
+  function ok(day) { return day >= from && day < today; }
+  monthsBack_(3).forEach(function (p) {
+    fsRows_('mkt_vnEnroll', p.key).forEach(function (r) { if (r.creator === WEB && ok(r.day)) at(r.day, 'VNumber')[2] += +r.count || 0; });
+    fsRows_('mkt_subs', p.key).forEach(function (r) { if (r.creator === WEB && ok(r.day) && !/^vnumber/i.test(r.plan || '')) at(r.day, '011 Global')[2] += +r.count || 0; });
+    fsRows_('mkt_sims', p.key).forEach(function (r) { if (r.creator === WEB && ok(r.day)) at(r.day, 'GlobuSIM')[2] += +r.sims || 0; });
+    fsRows_('mkt_mr', p.key).forEach(function (r) { if (r.rep === WEB && ok(r.day)) at(r.day, '011 Global')[5] += +r.transactions || 0; });
+  });
+  SEO.SITES.forEach(function (s) {
+    ga4_(s.ga4, {
+      dateRanges: [{ startDate: from, endDate: 'yesterday' }],
+      dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: 10000,
+      dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: ['purchase', 'purchase_mr'] } } },
+    }).forEach(function (r) {
+      var d = r.d[0], day = d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8);
+      if (ok(day)) at(day, s.name)[r.d[1] === 'purchase' ? 3 : 6] += r.m[0];
+    });
+  });
+  var brand = {};
+  fsQuery_('mkt_markets').forEach(function (m) { brand[m.__id] = m.brand; });
+  fsQuery_('mkt_dailyStats', 'date', from).forEach(function (r) {
+    if (r.platform === 'google' && ok(r.date)) at(r.date, brand[r.marketId] === 'vnumber' ? 'VNumber' : '011 Global')[4] += +r.purchases || 0;
+  });
+  var rows = Object.keys(t).sort().map(function (k) { var a = t[k]; for (var i = 2; i < a.length; i++) a[i] = round2_(a[i]); return a; });
+  commit_([upsert_('mkt_seoTracking/latest', {
+    cols: JSON.stringify(['day', 'site', 'orders', 'ga4', 'ads', 'mrOrders', 'ga4Mr']), rows: JSON.stringify(rows),
+    rowCount: rows.length, source: 'seo-sync', syncedAt: new Date().toISOString(),
+  })]);
+  Logger.log('Tracking check: ' + rows.length + ' site-days from ' + from);
+}
+// One monthly doc of a {cols, rows} collection as objects ([] if missing).
+function fsRows_(coll, id) {
+  var resp = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/' + SEO.FIRESTORE + '/' + coll + '/' + id,
+    { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (resp.getResponseCode() === 404) return [];
+  if (resp.getResponseCode() !== 200) throw new Error('Firestore read ' + coll + '/' + id + ' → ' + resp.getResponseCode());
+  var f = JSON.parse(resp.getContentText()).fields || {};
+  var cols = JSON.parse(f.cols ? f.cols.stringValue : '[]'), rows = JSON.parse(f.rows ? f.rows.stringValue : '[]');
+  return rows.map(function (x) { var o = {}; cols.forEach(function (c, i) { o[c] = x[i]; }); return o; });
+}
+// Every doc of a collection (optionally where field >= value) as flat objects with __id.
+function fsQuery_(coll, field, min) {
+  var q = { from: [{ collectionId: coll }] };
+  if (field) q.where = { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: min } } };
+  var res = post_('https://firestore.googleapis.com/v1/' + SEO.FIRESTORE + ':runQuery', { structuredQuery: q });
+  return (res || []).filter(function (x) { return x.document; }).map(function (x) {
+    var o = { __id: x.document.name.split('/').pop() }, f = x.document.fields || {};
+    Object.keys(f).forEach(function (k) {
+      var v = f[k];
+      o[k] = 'stringValue' in v ? v.stringValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? v.doubleValue : 'booleanValue' in v ? v.booleanValue : null;
+    });
+    return o;
+  });
+}
 
 // ───────────────────────── Bing Webmaster Tools ─────────────────────────
 // Needs Script property BING_API_KEY (Bing Webmaster Tools → Settings → API access → API key).

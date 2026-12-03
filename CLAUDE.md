@@ -182,6 +182,13 @@ without alt, words + URL Inspection verdict/coverage for each site's top 40 page
 AI search · Paid vs organic · Alerts, with From/To month and Site filters, default the last full month vs the month before.
 Paid vs organic reads mkt_markets + mkt_dailyStats on first open (brand 'vnumber' → VNumber, else 011 Global; GlobuSIM has no ad
 account). Alerts are computed in the page (traffic drops, staging landings from AI assistants, audit and speed issues).
+Alerts also has a **Tracking check** (`trackCheck()` in seo.js) from `mkt_seoTracking/latest`, written by `trackingSync()` at the end of
+SeoSync's dailySync: per site per day, web orders (Reports API rows with creator `mobile_site`: VNUMBER enrollments, 011 Global new
+subscribers on non-Vnumber_ plans, GlobuSIM SIMs, 011 Global web recharges) vs GA4 `purchase` / `purchase_mr` events and Google Ads
+purchase conversions. It compares purchases recorded per 100 web orders over the last complete days (GA4 ends 2 days back, Ads 3; the
+window grows to 14 days until it holds 20 orders; under 10 = "Too few orders") with the 28 days before: 0 recorded = High "Stopped", under 50% of usual = High, under
+75% = Medium, over 2× = Medium (double counting?), a baseline under 5 or under 10 per 100 orders = Low "Not recorded". Counts only, no order details; the
+`mkt_seo*` rule makes it readable to SEO users without access to the sales collections.
 Brand queries match BRAND_RE; page types come from the URL (Home, Blog, Landing = lp. hosts or /lp/ /landing/ /go/ /promo/ /offer/).
 Sub-tabs show in groups (Traffic · Health · Channels · Business, `GROUPS` in seo.js); Period presets (last month, 3/6/12 months) sit beside From/To. Table columns with a sort value sort on header click; Position cells show a #1–#20 track. Overview: clicks sparkline card, site chips that hide chart lines, site cards, striking distance, top pages, countries. Queries: ranking bands (click to filter) and query movers. The top figure cards are per tab: a view calls setKpis([{l, v, d, note, bad}]) (or stats([...]), which now feeds the cards instead of a row in the tab); Overview's clicks/impressions/GA4 cards are the fallback. SEO-only styles live in `seo.css` (on top of sales.css).
 **Suggestions tab** (#/suggest, group "Act on"): the `seo-suggestions` skill (`.claude/skills/seo-suggestions/SKILL.md`) runs weekly

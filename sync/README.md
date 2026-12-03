@@ -117,5 +117,8 @@ In `telecom-deals-f155b`, enable:
 2. `backfill()` — last 16 months (Search Console keeps 16).
 3. `auditSync()` and `speedSync()` once by hand (Technical, New pages, Speed and part of Alerts stay empty until they run).
 4. `installDailyTrigger()` — `dailySync()` every day ~5am (this month and last), `auditSync()` Mondays ~6am, `speedSync()` Mondays ~7am.
+5. `trackingSync()` once by hand to fill the Alerts tab's tracking check; after that `dailySync()` runs it at the end of every run.
+   It reads the Reports API collections (`mkt_vnEnroll`, `mkt_subs`, `mkt_sims`, `mkt_mr`, written by ReportsSync.gs at ~4am) and
+   `mkt_dailyStats`, so the script's account needs Firestore access (it already has it for writing).
 
 Firestore rules must let signed-in staff read the `mkt_seo*` collections (same as the other `mkt_*`).
