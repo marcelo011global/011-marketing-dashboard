@@ -10,6 +10,12 @@
 //   node tools/seo-agent.mjs save suggestions.json [--preview]
 //       Validates the skill's suggestions and writes them to mkt_seoSuggestions/latest
 //       (and a dated copy in mkt_seoSuggestHistory). --preview writes preview-data/ instead.
+//   node tools/seo-agent.mjs ideas-digest [--preview] [--out file.json]
+//       Blog-idea inputs: Keyword Planner volumes (mkt_seoKeywords, AdsSync keywordSync) joined with our
+//       Search Console positions, Search Console gaps and questions (last 3 full months), VNUMBER demand by
+//       country (mkt_vnEnroll), the existing blog posts, and earlier ideas with their Done / Dismissed status.
+//   node tools/seo-agent.mjs save-ideas ideas.json [--preview]
+//       Validates blog ideas and writes mkt_seoBlogIdeas/latest (+ mkt_seoBlogIdeaHistory/{date}).
 //
 // Key: a service account with Cloud Datastore User on telecom-deals-f155b, JSON at
 // ~/.config/011/seo-suggestions-sa.json (override with SEO_SA_KEY). Never commit it.
@@ -158,6 +164,84 @@ async function digest(){
     openFromLastRun: prevItems.filter(i => !statuses.some(s => s.id === i.id)).map(i => ({ id: i.id, key: i.key, title: i.title })), earlierSuggestions };
 }
 
+// ── Blog ideas ──
+async function ideasDigest(){
+  const q = await loadMonths(COLLS.queries), pg = await loadMonths(COLLS.pages), vn = await loadMonths('mkt_vnEnroll');
+  const kw = await loadLatest('mkt_seoKeywords');
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const months = Object.keys(q).sort().filter(k => k < thisMonth).slice(-3);
+  if (!months.length) throw new Error('No Search Console query data found.');
+  const rowsIn = (src) => months.flatMap(k => src[k] || []);
+  // Search Console, last 3 full months: per site|query, and per query across sites (for the keyword join)
+  const qa = agg(rowsIn(q), r => r.site + '|' + String(r.query).toLowerCase());
+  const byQuery = new Map(); qa.forEach(a => { const k = a.k.split('|').slice(1).join('|'), b = byQuery.get(k); if (!b || a.impressions > b.impressions) byQuery.set(k, a); });
+  const gsc = a => a ? { ourSite: a.site, ourClicks: a.clicks, ourImpressions: a.impressions, ourPosition: pos(a) } : { ourPosition: null };
+  // Keyword Planner ideas, top per group, joined with our Search Console figures
+  const groups = new Map(); kw.rows.forEach(r => { const g = groups.get(r.group) || { site: r.site, group: r.group, lang: r.lang, geos: r.geos, keywords: [] }; g.keywords.push(r); groups.set(r.group, g); });
+  const kwRow = r => ({ keyword: r.keyword, volume: +r.volume || 0, competition: r.competition || null, bidHighUsd: r.bidHigh ?? null, trend: r.trend ?? null, ...gsc(byQuery.get(String(r.keyword).toLowerCase())) });
+  const keywordGroups = [...groups.values()].map(g => ({ site: g.site, group: g.group, lang: g.lang, countries: g.geos,
+    keywords: g.keywords.sort((a, b) => b.volume - a.volume).slice(0, 25).map(kwRow) }));
+  const rising = kw.rows.filter(r => +r.trend >= 1.3 && +r.volume >= 100).sort((a, b) => b.volume - a.volume).slice(0, 20).map(r => ({ site: r.site, group: r.group, lang: r.lang, ...kwRow(r) }));
+  // Search Console gaps: non-brand searches we appear for but don't rank on page 1, and question searches
+  const qrow = a => ({ query: a.k.split('|').slice(1).join('|'), site: a.site, clicks: a.clicks, impressions: a.impressions, position: pos(a) });
+  const nb = [...qa.values()].filter(a => !BRAND_RE.test(a.k.split('|')[1]));
+  const searchGaps = nb.filter(a => a.impressions >= 100 && pos(a) > 10).sort((a, b) => b.impressions - a.impressions).slice(0, 40).map(qrow);
+  const questions = nb.filter(a => QUESTION_RE.test(a.k.split('|')[1]) && a.impressions >= 20).sort((a, b) => b.impressions - a.impressions).slice(0, 30).map(qrow);
+  // Existing blog posts (so an idea can be an update instead of a new post)
+  const existingPosts = [...agg(rowsIn(pg), r => r.page).values()].filter(a => pageType(a.k) === 'Blog' && !a.k.includes('#'))
+    .sort((a, b) => b.impressions - a.impressions).slice(0, 150).map(a => ({ url: a.k, site: a.site, clicks: a.clicks, impressions: a.impressions, position: pos(a) }));
+  // Real demand: VNUMBER sign-ups by customer country, DID country and language (all channels)
+  const en = rowsIn(vn), cnt = f => { const m = new Map(); en.forEach(r => { const k = f(r); if (k) m.set(k, (m.get(k) || 0) + (+r.count || 0)); }); return [...m].sort((a, b) => b[1] - a[1]); };
+  const vnumberDemand = { months, signups: sum(en, 'count'),
+    byCustomerCountry: cnt(r => r.originCountry).slice(0, 15).map(([k, n]) => ({ country: k, signups: n })),
+    byNumberCountry: cnt(r => r.didCountry).map(([k, n]) => ({ country: k, signups: n })),
+    corridors: cnt(r => r.originCountry && r.didCountry ? r.originCountry + ' → ' + r.didCountry + ' number' : null).slice(0, 20).map(([k, n]) => ({ corridor: k, signups: n })),
+    byLanguage: cnt(r => r.language).map(([k, n]) => ({ language: k, signups: n })) };
+  // Earlier ideas and the team's marks
+  const statuses = await loadStatuses(), prev = await loadPrevIdeas(), st = new Map(statuses.map(s => [s.id, s.status]));
+  const earlierIdeas = prev.map(i => ({ id: i.id, key: i.key, keyword: i.keyword, site: i.site, status: st.get(i.id) || 'open' }));
+  return { generatedFrom: PREVIEW ? 'preview-data (synthetic)' : 'Firestore ' + PROJECT, months, keywordsSynced: kw.synced || null,
+    keywordGroups, rising, searchGaps, questions, existingPosts, vnumberDemand, earlierIdeas };
+}
+async function loadPrevIdeas(){
+  if (PREVIEW) return pv('mkt_seoBlogIdeas', { items: [] }).items || [];
+  const d = await api('/mkt_seoBlogIdeas/latest'); if (!d) return [];
+  try { return JSON.parse(fields(d).items || '[]'); } catch { return []; }
+}
+const LANGS = ['en', 'es', 'pt', 'he'], KINDS = ['New', 'Update'];
+function validateIdeas(doc){
+  const items = doc.items, errs = [], seen = new Set();
+  if (!Array.isArray(items) || !items.length) throw new Error('Expected {items:[…]} with at least one idea.');
+  const out = items.map((s, i) => {
+    const e = m => errs.push(`items[${i}] ${m}`);
+    ['key', 'site', 'keyword', 'title', 'why'].forEach(f => { if (!s[f] || typeof s[f] !== 'string') e(f + ' is required'); });
+    if (s.key && !String(s.key).startsWith('idea:')) e('key must start with "idea:"');
+    if (!LANGS.includes(s.lang)) e('lang must be ' + LANGS.join('/'));
+    if (!KINDS.includes(s.kind)) e('kind must be ' + KINDS.join('/'));
+    if (!IMPACT.includes(s.priority)) e('priority must be ' + IMPACT.join('/'));
+    if (s.kind === 'Update' && !/^https?:\/\//.test(s.url || '')) e('an Update needs the url of the post to update');
+    if (s.title && s.title.length > 120) e('title over 120 characters');
+    const id = createHash('sha1').update(String(s.key)).digest('hex').slice(0, 12);
+    if (seen.has(id)) e('duplicate key ' + s.key); seen.add(id);
+    const arr = v => Array.isArray(v) ? v.map(String).slice(0, 10) : [];
+    return { id, key: s.key, site: s.site, lang: s.lang, market: s.market || '', keyword: s.keyword, related: arr(s.related),
+      volume: Number.isFinite(+s.volume) && s.volume !== null && s.volume !== '' ? +s.volume : null,
+      position: Number.isFinite(+s.position) && s.position !== null && s.position !== '' ? +s.position : null,
+      impressions: Number.isFinite(+s.impressions) && s.impressions !== null && s.impressions !== '' ? +s.impressions : null,
+      kind: s.kind, priority: s.priority, url: s.url || '', title: s.title, why: s.why, questions: arr(s.questions), linkTo: s.linkTo || '', notes: s.notes || '' };
+  });
+  if (errs.length) throw new Error('Invalid ideas:\n' + errs.join('\n'));
+  return { items: out, summary: doc.summary || '', month: doc.month || '' };
+}
+async function saveIdeas(file){
+  const { items, summary, month } = validateIdeas(JSON.parse(readFileSync(file, 'utf8')));
+  const at = new Date().toISOString(), body = { generatedAt: at, month, summary, count: items.length, items: JSON.stringify(items) };
+  if (PREVIEW) { writeFileSync(join(ROOT, 'preview-data/mkt_seoBlogIdeas.json'), JSON.stringify({ ...body, items }, null, 1)); return `Saved ${items.length} ideas to preview-data/mkt_seoBlogIdeas.json`; }
+  await api('/mkt_seoBlogIdeas/latest', { method: 'PATCH', body: JSON.stringify(toFields(body)) });
+  await api('/mkt_seoBlogIdeaHistory/' + at.slice(0, 10), { method: 'PATCH', body: JSON.stringify(toFields(body)) });
+  return `Saved ${items.length} blog ideas to mkt_seoBlogIdeas/latest (history: mkt_seoBlogIdeaHistory/${at.slice(0, 10)})`;
+}
+
 // ── Save ──
 const TYPES = ['SEO', 'GEO', 'AEO'], IMPACT = ['High', 'Medium', 'Low'], EFFORT = ['Quick', 'Medium', 'Big'];
 function validate(doc){
@@ -190,5 +274,7 @@ async function save(file){
 try {
   if (cmd === 'digest') { const d = JSON.stringify(await digest(), null, 1); const out = opt('out'); if (typeof out === 'string') { writeFileSync(out, d); console.log('Digest written to ' + out); } else console.log(d); }
   else if (cmd === 'save' && args[1] && !args[1].startsWith('--')) console.log(await save(args[1]));
-  else { console.error('Usage: node tools/seo-agent.mjs digest [--month YYYY-MM] [--preview] [--out file] | save suggestions.json [--preview]'); process.exit(2); }
+  else if (cmd === 'ideas-digest') { const d = JSON.stringify(await ideasDigest(), null, 1); const out = opt('out'); if (typeof out === 'string') { writeFileSync(out, d); console.log('Ideas digest written to ' + out); } else console.log(d); }
+  else if (cmd === 'save-ideas' && args[1] && !args[1].startsWith('--')) console.log(await saveIdeas(args[1]));
+  else { console.error('Usage: node tools/seo-agent.mjs digest [--month YYYY-MM] [--preview] [--out file] | save suggestions.json [--preview] | ideas-digest [--preview] [--out file] | save-ideas ideas.json [--preview]'); process.exit(2); }
 } catch (e) { console.error(e.message); process.exit(1); }

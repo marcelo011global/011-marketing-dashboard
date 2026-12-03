@@ -89,6 +89,15 @@ market's Google Ads account is converted correctly.
 4. Run `testConnection`, then `backfill`, then `installDailyTrigger` (runs ~3am).
 
 
+## Keyword Planner (blog ideas) — `keywordSync()` in `AdsSync.gs`
+
+Feeds the SEO page's **Blog ideas** tab through the weekly seo-suggestions run. Uses the same developer token and MCC as the
+daily ads sync (Keyword Planner needs Basic access or higher; test-only tokens are refused).
+1. Paste the updated `AdsSync.gs` into the Ads sync project and save.
+2. Run `keywordSync()` once — the log lists each topic group and how many keywords it found; it writes `mkt_seoKeywords/latest`.
+3. Run `installKeywordTrigger()` once — `keywordSync()` every Monday ~7am, before the 9am suggestions run.
+Seed topics per site × language × countries are in `KEYWORD_GROUPS` (or Script property `KEYWORD_GROUPS`, same JSON).
+
 # Search Console + GA4 (`SeoSync.gs`) — SEO tab
 
 Feeds seo.html. Uses the Google login of whoever runs it, so no API key is stored.

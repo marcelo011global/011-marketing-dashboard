@@ -46,9 +46,9 @@ const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed', tracking: 'mkt_se
 const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }];
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
-  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions']];
+  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions'], ['ideas', 'Blog ideas']];
 // The sub-tab bar shows the views in these groups.
-const GROUPS = [['Act on', ['suggest', 'alerts']], ['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
+const GROUPS = [['Act on', ['suggest', 'ideas', 'alerts']], ['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
 const PRESETS = [[1, 'Last month'], [3, '3 months'], [6, '6 months'], [12, '12 months']];
 // Ranking bands on the Queries tab (by average position).
 const BANDS = [['top', 'Top 3', 0, 3.5, 'var(--good)'], ['p1', 'Positions 4–10', 3.5, 10.5, 'var(--slate)'], ['p2', 'Page 2 (11–20)', 10.5, 20.5, 'var(--brand)'], ['deep', 'Beyond 20', 20.5, Infinity, 'var(--fg3)']];
@@ -127,6 +127,10 @@ async function loadSuggest(){
   const out = { items: [], status: {} };
   const d = await getDoc(doc(db, 'mkt_seoSuggestions', 'latest')).catch(e => { console.warn('suggestions', e); return null; });
   if (d && d.exists()) { const x = d.data(); try { out.items = JSON.parse(x.items || '[]'); } catch { out.items = []; } out.generatedAt = x.generatedAt; out.month = x.month; out.summary = x.summary; }
+  // Blog ideas (same weekly run): mkt_seoBlogIdeas/latest; Done / Dismissed marks share mkt_seoSuggestStatus (ids never clash: keys start "idea:")
+  out.ideas = { items: [] };
+  const bi = await getDoc(doc(db, 'mkt_seoBlogIdeas', 'latest')).catch(e => { console.warn('blog ideas', e); return null; });
+  if (bi && bi.exists()) { const x = bi.data(); try { out.ideas.items = JSON.parse(x.items || '[]'); } catch {} out.ideas.generatedAt = x.generatedAt; out.ideas.month = x.month; out.ideas.summary = x.summary; }
   (await getDocs(collection(db, 'mkt_seoSuggestStatus')).catch(() => null))?.forEach(s => { out.status[s.id] = s.data(); });
   return out;
 }
@@ -149,9 +153,9 @@ export async function initSeo(){
     limitViews(pacc);
     const pf = (c, empty) => fetch(`preview-data/${c}.json`).then(r => r.json()).catch(() => empty);
     whoAmI = 'preview';
-    Promise.all([loadAll(c => pf(c, { months: {} }), c => pf(c, { rows: [] })), pf('mkt_seoSuggestions', { items: [] })])
-      .then(([d, sg]) => {
-        d.suggest = { ...sg, status: {} };   // preview: Done / Dismiss marks stay in this tab only
+    Promise.all([loadAll(c => pf(c, { months: {} }), c => pf(c, { rows: [] })), pf('mkt_seoSuggestions', { items: [] }), pf('mkt_seoBlogIdeas', { items: [] })])
+      .then(([d, sg, bi]) => {
+        d.suggest = { ...sg, ideas: bi, status: {} };   // preview: Done / Dismiss marks stay in this tab only
         saveStatus = async (id, rec) => { d.suggest.status[id] = rec; };
         $('gate').hidden = true; $('app').hidden = false; start(d, () => pf('seo_paid', { markets: [], stats: [] }));
       });
@@ -229,7 +233,7 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open' };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open' };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
   const lastFull = st.to, iLast = keys.indexOf(lastFull);
   const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
@@ -343,7 +347,10 @@ function start(data, getPaid){
     const sgOpen = (data.suggest?.items || []).filter(i => passSite(i) && (data.suggest.status[i.id]?.status || 'open') === 'open');
     const sgt = $('views').querySelector('[data-v="suggest"]');
     if (sgt) sgt.innerHTML = 'Suggestions' + (sgOpen.length ? ` <span class="pill ${sgOpen.some(i => i.impact === 'High') ? 'p-new' : 'p-low'}">${sgOpen.length}</span>` : '');
-    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts, suggest })[v](ctx);
+    const biOpen = (data.suggest?.ideas?.items || []).filter(i => passSite(i) && (data.suggest.status[i.id]?.status || 'open') === 'open');
+    const bit = $('views').querySelector('[data-v="ideas"]');
+    if (bit) bit.innerHTML = 'Blog ideas' + (biOpen.length ? ` <span class="pill p-low">${biOpen.length}</span>` : '');
+    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts, suggest, ideas })[v](ctx);
     $('kpis').innerHTML = (viewKpis || kpis).map(k => k.lead
       ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev && k.d ? k.d : ''}</div><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
       : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${hasPrev && k.d ? k.d : ''}${k.note ? `<span class="kn">${esc(k.note)}</span>` : ''}</div>`).join('');
@@ -359,7 +366,7 @@ function start(data, getPaid){
     });
     $('body').querySelectorAll('[data-hide]').forEach(b => b.onclick = () => { st.hideSite[b.dataset.hide] = !st.hideSite[b.dataset.hide]; render(); });
     $('body').querySelectorAll('[data-sact]').forEach(b => b.onclick = async () => {
-      const [id, status] = b.dataset.sact.split(':'), item = (data.suggest.items || []).find(i => i.id === id);
+      const [id, status] = b.dataset.sact.split(':'), item = [...(data.suggest.items || []), ...(data.suggest.ideas?.items || [])].find(i => i.id === id);
       const rec = { status, by: whoAmI, at: new Date().toISOString(), key: item?.key || '', title: item?.title || '' };
       b.disabled = true;
       try { await saveStatus(id, rec); data.suggest.status[id] = rec; render(); }
@@ -944,6 +951,51 @@ function start(data, getPaid){
     };
     const tools = `<div class="tools">${seg('stype', [['', 'All types'], ['SEO', 'SEO'], ['GEO', 'GEO'], ['AEO', 'AEO']])}${seg('sstat', [['open', 'Open'], ['done', 'Done'], ['dismissed', 'Dismissed'], ['all', 'All']])}</div>`;
     return `<section class="panel"><div class="ph"><div><h2>What to change next</h2><p class="note">${esc(S.summary || 'Ranked by impact, quick wins first. Mark each one done or dismiss it; the next run keeps your marks.')}</p></div>${tools}</div>
+      <div class="sgs">${list.map(card).join('') || '<p class="empty">Nothing here for this selection</p>'}</div></section>`;
+  }
+
+  // ── Blog ideas: keywords and phrases to write about (weekly seo-suggestions run, `ideas-digest` → `save-ideas`) ──
+  const LANG_NAME = { en: 'English', es: 'Spanish', pt: 'Portuguese', he: 'Hebrew' };
+  function ideas(){
+    const S = data.suggest || { status: {} }, I = S.ideas || { items: [] };
+    const items = (I.items || []).filter(passSt), stOf = i => S.status[i.id]?.status || 'open';
+    const open = items.filter(i => stOf(i) === 'open'), cnt = f => open.filter(f).length;
+    const vol = open.reduce((t, i) => t + (+i.volume || 0), 0);
+    setKpis([
+      { l: 'Open ideas', v: N(open.length), note: I.generatedAt ? 'Updated ' + dateFmt(I.generatedAt) : 'New every Monday' },
+      { l: 'High priority', v: N(cnt(i => i.priority === 'High')) },
+      { l: 'New posts', v: N(cnt(i => i.kind === 'New')) },
+      { l: 'Updates', v: N(cnt(i => i.kind === 'Update')), note: 'improve a post we have' },
+      { l: 'Monthly searches', v: open.some(i => i.volume != null) ? N(vol) : '—', note: 'main keywords, Keyword Planner' },
+    ]);
+    if (!items.length) return panel('Blog ideas', 'From the weekly seo-suggestions run', '<p class="empty">No blog ideas yet. They arrive every Monday morning with the suggestions, from Keyword Planner volumes, Search Console and VNUMBER sign-ups by country.</p>');
+    const rank = { High: 0, Medium: 1, Low: 2 };
+    const list = items.filter(i => (st.istat === 'all' || stOf(i) === st.istat) && (!st.ilang || i.lang === st.ilang) && (!st.ikind || i.kind === st.ikind))
+      .sort((a, b) => rank[a.priority] - rank[b.priority] || (+b.volume || 0) - (+a.volume || 0));
+    const pcls = { High: 'sg-high', Medium: 'sg-med', Low: 'sg-low' };
+    const who = r => r.by && r.by !== 'preview' ? ' by ' + esc(r.by.split('@')[0]) : '';
+    const card = i => {
+      const r = S.status[i.id], state = stOf(i);
+      const foot = state === 'open'
+        ? `<button type="button" class="btn sg-done" data-sact="${i.id}:done">Mark written</button><button type="button" class="btn ghost" data-sact="${i.id}:dismissed">Dismiss</button>`
+        : `<span class="note">${state === 'done' ? 'Written' : 'Dismissed'}${who(r)} · ${dateFmt(r.at)}</span><button type="button" class="btn ghost" data-sact="${i.id}:open">Reopen</button>`;
+      const facts = [i.volume != null ? `<b>${N(i.volume)}</b> searches/mo${i.market ? ' · ' + esc(i.market) : ''}` : (i.market ? esc(i.market) : ''),
+        i.position != null ? `position <b>${POS(i.position)}</b>${i.impressions != null ? ' (' + N(i.impressions) + ' impressions, 3 months)' : ''}` : 'not ranking yet'].filter(Boolean).join(' · ');
+      return `<article class="sg${state !== 'open' ? ' sg-closed' : ''}">
+        <div class="sg-tags"><span class="sg-tag ${pcls[i.priority]}">${esc(i.priority)}</span><span class="sg-tag ${i.kind === 'New' ? 'sg-aeo' : 'sg-seo'}">${i.kind === 'New' ? 'New post' : 'Update'}</span><span class="sg-tag">${esc(LANG_NAME[i.lang] || i.lang)}</span><span class="sg-site">${siteDot(i.site)}${esc(i.site)}</span></div>
+        <p class="bi-kw" dir="auto">${esc(i.keyword)}</p>
+        <h3 dir="auto">${esc(i.title)}</h3>
+        <p class="sg-target">${facts}</p>
+        ${i.related?.length ? `<p class="bi-rel">${i.related.map(k => `<span dir="auto">${esc(k)}</span>`).join('')}</p>` : ''}
+        <p class="sg-why">${esc(i.why)}</p>
+        ${i.kind === 'Update' && i.url ? `<p class="sg-action"><b>Update:</b> ${plink(i.url, pathOf(i.url))}</p>` : ''}
+        ${i.linkTo ? `<p class="sg-action"><b>Link to:</b> ${plink(i.linkTo, pathOf(i.linkTo))}</p>` : ''}
+        ${i.questions?.length || i.notes ? `<details><summary>Questions to answer${i.notes ? ' and notes' : ''}</summary><div class="sg-detail" dir="auto">${i.questions?.length ? i.questions.map(q => '• ' + esc(q)).join('\n') : ''}${i.notes ? (i.questions?.length ? '\n\n' : '') + esc(i.notes) : ''}</div></details>` : ''}
+        <div class="sg-foot">${foot}</div></article>`;
+    };
+    const langs = [...new Set(items.map(i => i.lang))].sort();
+    const tools = `<div class="tools">${seg('ilang', [['', 'All languages'], ...langs.map(l => [l, LANG_NAME[l] || l])])}${seg('ikind', [['', 'New and updates'], ['New', 'New posts'], ['Update', 'Updates']])}${seg('istat', [['open', 'Open'], ['done', 'Written'], ['dismissed', 'Dismissed'], ['all', 'All']])}</div>`;
+    return `<section class="panel"><div class="ph"><div><h2>What to write next</h2><p class="note">${esc(I.summary || 'Keywords and phrases with real search demand, ranked by priority. One solid post per topic: an idea marked Update improves a post we already have.')}</p></div>${tools}</div>
       <div class="sgs">${list.map(card).join('') || '<p class="empty">Nothing here for this selection</p>'}</div></section>`;
   }
 

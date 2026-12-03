@@ -13,6 +13,9 @@
  * Setup: see sync/README.md. Entry points:
  *   backfill()   first run — last 180 days
  *   dailySync()  scheduled daily — last 14 days (Google revises recent conversions)
+ *   keywordSync()  weekly (installKeywordTrigger, Mondays ~7am, before the 9am SEO suggestions run):
+ *                  Keyword Planner ideas + monthly search volume for the blog topics in KEYWORD_GROUPS
+ *                  → mkt_seoKeywords/latest (read by tools/seo-agent.mjs and the SEO page's Blog ideas tab)
  */
 
 // ───────────────────────── Config ─────────────────────────
@@ -63,6 +66,105 @@ function testConnection() {
     var rows = gaql_(m.customerId, 'SELECT customer.descriptive_name, customer.currency_code FROM customer');
     Logger.log(m.id + ': ' + JSON.stringify(rows[0] && rows[0].customer));
   });
+}
+
+// ───────────────────────── Keyword Planner (blog ideas) ─────────────────────────
+// Seed topics per site × language × countries. Keyword Planner returns related phrases with average
+// monthly searches for those countries; the SEO suggestions run turns the best ones into blog ideas.
+// Follows the brand audience split: olim/aliyah (EN+HE) is VNUMBER's; "keep your Israeli number abroad" is 011 Global's.
+// Override with Script property KEYWORD_GROUPS (same JSON shape). Language and country IDs:
+// https://developers.google.com/google-ads/api/data/codes-formats
+var LANG = { en: 1000, es: 1003, pt: 1014, he: 1027 };
+var GEO = { US: 2840, CA: 2124, GB: 2826, AU: 2036, IN: 2356, PH: 2608, NG: 2566, IL: 2376, MX: 2484, CO: 2170,
+  AR: 2032, ES: 2724, PE: 2604, CL: 2152, BR: 2076, PT: 2620, DE: 2276 };
+var KEYWORD_GROUPS = [
+  { site: 'VNumber', group: 'Virtual numbers (EN)', lang: 'en', geos: ['US', 'GB', 'CA', 'IN', 'PH', 'AU', 'NG'],
+    seeds: ['virtual phone number', 'us phone number from abroad', 'virtual number for whatsapp', 'second phone number',
+            'receive sms online', 'uk virtual number', 'phone number for verification', 'keep us phone number abroad'] },
+  { site: 'VNumber', group: 'Olim: keep a US number in Israel (EN)', lang: 'en', geos: ['IL', 'US', 'CA'],
+    seeds: ['keep us phone number in israel', 'us number in israel', 'aliyah phone number', 'american phone number in israel'] },
+  { site: 'VNumber', group: 'Olim (HE)', lang: 'he', geos: ['IL'],
+    seeds: ['מספר אמריקאי בישראל', 'מספר וירטואלי', 'מספר טלפון אמריקאי'] },
+  { site: 'VNumber', group: 'Números virtuales (ES)', lang: 'es', geos: ['MX', 'CO', 'AR', 'ES', 'PE', 'CL', 'US'],
+    seeds: ['numero virtual', 'numero virtual estados unidos', 'numero de telefono virtual', 'numero virtual para whatsapp',
+            'recibir sms online', 'recuperar numero de telefono', 'numero de usa'] },
+  { site: 'VNumber', group: 'Números virtuais (PT)', lang: 'pt', geos: ['BR', 'PT'],
+    seeds: ['numero virtual', 'numero virtual americano', 'numero virtual para whatsapp', 'numero sem chip', 'receber sms online'] },
+  { site: '011 Global', group: 'Israelis abroad (EN)', lang: 'en', geos: ['US', 'CA', 'GB', 'AU', 'DE'],
+    seeds: ['keep israeli phone number abroad', 'israeli phone number', 'call israel from usa', 'israeli number abroad'] },
+  { site: '011 Global', group: 'Israelis abroad (HE)', lang: 'he', geos: ['IL', 'US'],
+    seeds: ['מספר ישראלי בחו"ל', 'שמירת מספר ישראלי', 'ניוד מספר', 'שיחות לישראל מחו"ל'] },
+  { site: '011 Global', group: 'Brazil corridor (PT)', lang: 'pt', geos: ['US', 'BR', 'PT'],
+    seeds: ['ligar para o brasil', 'numero brasileiro no exterior', 'chip brasileiro nos eua', 'ligacao internacional para o brasil'] },
+  { site: '011 Global', group: 'Hispanic corridors (ES)', lang: 'es', geos: ['US'],
+    seeds: ['llamadas a mexico', 'recargas a cuba', 'recarga movil internacional', 'llamar a colombia desde usa'] },
+  { site: '011 Global', group: 'Philippines corridor (EN)', lang: 'en', geos: ['US', 'CA'],
+    seeds: ['call philippines from us', 'send load to philippines', 'cheap calls to philippines'] },
+  { site: 'GlobuSIM', group: 'Travel eSIM (EN)', lang: 'en', geos: ['US', 'GB', 'IL', 'CA'],
+    seeds: ['travel esim', 'esim for europe', 'esim israel', 'international esim'] },
+  { site: 'GlobuSIM', group: 'Travel eSIM (HE)', lang: 'he', geos: ['IL'], seeds: ['esim לחו"ל', 'סים לחו"ל', 'esim לארצות הברית'] },
+  { site: 'GlobuSIM', group: 'Travel eSIM (ES)', lang: 'es', geos: ['MX', 'AR', 'CO', 'ES'], seeds: ['esim para viajar', 'esim internacional'] },
+  { site: 'GlobuSIM', group: 'Travel eSIM (PT)', lang: 'pt', geos: ['BR'], seeds: ['esim internacional', 'chip para viagem'] },
+];
+var KEYWORDS_PER_GROUP = 150;
+
+function keywordSync() {
+  requireScopes_();
+  if (!CONFIG.DEVELOPER_TOKEN) throw new Error('Set DEVELOPER_TOKEN in Project Settings → Script properties.');
+  var o = PropertiesService.getScriptProperties().getProperty('KEYWORD_GROUPS'), groups = o ? JSON.parse(o) : KEYWORD_GROUPS;
+  var acct = {}; CONFIG.MARKETS.forEach(function (m) { if (!acct[m.brand]) acct[m.brand] = m.customerId; });
+  var rows = [], log = [];
+  groups.forEach(function (g) {
+    var cid = acct.vnumber || acct['011global'];   // ideas don't depend on the account; the VNUMBER one bills in USD, so bids are USD
+    var ideas = keywordIdeas_(cid, g);
+    ideas.sort(function (a, b) { return b.volume - a.volume; }).slice(0, KEYWORDS_PER_GROUP).forEach(function (k) {
+      rows.push([g.site, g.group, g.lang, g.geos.join(' '), k.text, k.volume, k.competition, k.bidHigh, k.trend]);
+    });
+    log.push(g.group + ' ' + ideas.length);
+    Utilities.sleep(1100);   // Keyword Planner allows about one request per second
+  });
+  commit_([upsert_('mkt_seoKeywords/latest', {
+    cols: JSON.stringify(['site', 'group', 'lang', 'geos', 'keyword', 'volume', 'competition', 'bidHigh', 'trend']),
+    rows: JSON.stringify(rows), rowCount: rows.length, source: 'keyword-planner', syncedAt: new Date().toISOString(),
+  })]);
+  Logger.log('Keywords: ' + rows.length + ' · ' + log.join(' · '));
+}
+
+/** Run once: keywordSync() every Monday around 7am (before the 9am SEO suggestions run). */
+function installKeywordTrigger() {
+  requireScopes_();
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'keywordSync') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('keywordSync').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
+}
+
+// KeywordPlanIdeaService.GenerateKeywordIdeas → [{text, volume, competition, bidHigh (top-of-page bid, high range, USD), trend}]
+// trend = last 3 months' searches vs the 3 before, as a ratio (1.2 = +20%), or null.
+function keywordIdeas_(cid, g) {
+  var out = [], token = '';
+  do {
+    var body = {
+      language: 'languageConstants/' + LANG[g.lang],
+      geoTargetConstants: g.geos.map(function (c) { return 'geoTargetConstants/' + GEO[c]; }),
+      keywordPlanNetwork: 'GOOGLE_SEARCH', includeAdultKeywords: false,
+      keywordSeed: { keywords: g.seeds.slice(0, 20) }, pageSize: 1000,
+    };
+    if (token) body.pageToken = token;
+    var resp = UrlFetchApp.fetch('https://googleads.googleapis.com/' + CONFIG.API_VERSION + '/customers/' + cid + ':generateKeywordIdeas', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(body),
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'developer-token': CONFIG.DEVELOPER_TOKEN, 'login-customer-id': CONFIG.LOGIN_CUSTOMER_ID },
+    });
+    if (resp.getResponseCode() !== 200) throw new Error('Keyword Planner ' + resp.getResponseCode() + ' (' + g.group + '): ' + resp.getContentText().slice(0, 1000));
+    var j = JSON.parse(resp.getContentText());
+    (j.results || []).forEach(function (r) {
+      var m = r.keywordIdeaMetrics || {}, v = +m.avgMonthlySearches || 0, mv = m.monthlySearchVolumes || [];
+      var sum = function (a) { return a.reduce(function (s, x) { return s + (+x.monthlySearches || 0); }, 0); };
+      var last3 = sum(mv.slice(-3)), prev3 = sum(mv.slice(-6, -3));
+      out.push({ text: r.text, volume: v, competition: m.competition || '', bidHigh: m.highTopOfPageBidMicros ? Math.round(m.highTopOfPageBidMicros / 1e4) / 100 : null,
+        trend: prev3 ? Math.round(last3 / prev3 * 100) / 100 : null });
+    });
+    token = j.nextPageToken || '';
+  } while (token && out.length < 3000);
+  return out.filter(function (k) { return k.volume >= 10; });
 }
 
 // ───────────────────────── Sync ─────────────────────────

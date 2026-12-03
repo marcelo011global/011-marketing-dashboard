@@ -34,7 +34,9 @@ Work in `~/011-marketing-dashboard`. The key is `~/.config/011/seo-suggestions-s
 4. Write 8–15 suggestions to `<scratch>/suggestions.json` (format below). Quality over count; fewer is fine.
 5. `node tools/seo-agent.mjs save <scratch>/suggestions.json` (validates, then writes `mkt_seoSuggestions/latest`
    and a dated copy in `mkt_seoSuggestHistory`). Fix and re-run if validation fails.
-6. Report in 3–5 lines: how many, the top three, anything blocked (pages that would not load, data missing).
+6. Blog ideas (see **Blog ideas** below): `node tools/seo-agent.mjs ideas-digest --out <scratch>/ideas-digest.json`, write
+   8–12 ideas to `<scratch>/ideas.json`, then `node tools/seo-agent.mjs save-ideas <scratch>/ideas.json`.
+7. Report in 3–5 lines: how many suggestions and ideas, the top three of each, anything blocked (pages that would not load, data missing).
 
 ## What to look for (digest field → typical suggestion)
 
@@ -80,6 +82,57 @@ a page refresh), **Big** (a new page or a template change). Order the file High 
   experience, no duplicates, image/video SEO, and an up-to-date Google Business Profile and Merchant Center feed where they apply.
   Blocking AI crawlers in robots.txt (as on lp.vnumber.com) is a business decision: present it as one, with what it costs in citations.
 - Write for the in-house team: plain English, one decision per suggestion, the exact text when it is text (titles, descriptions, answers).
+
+## Blog ideas
+
+Keywords and phrases the writers should build posts around, in the SEO page's **Blog ideas** tab. Inputs (ideas-digest):
+
+| Digest | What it is | How to use it |
+|---|---|---|
+| `keywordGroups` | Keyword Planner ideas per site × language × countries (AdsSync `keywordSync`, Mondays ~7am), top 25 by monthly searches, with our Search Console position if we already show for it | Main keywords: real volume, and `ourPosition` null or > 10 means room to win |
+| `rising` | phrases whose searches grew 30%+ (last 3 months vs the 3 before) | Timely topics |
+| `searchGaps` | non-brand searches we appear for at position > 10 (last 3 full months) | Google already links us to the topic; a focused post can move it to page 1 |
+| `questions` | question searches | AEO: a post (or section) answering the exact question |
+| `vnumberDemand` | VNUMBER sign-ups by customer country, number country, corridor and language | Favour topics for the corridors that sell (e.g. Brazilians in the US needing a US number) |
+| `existingPosts` | blog posts with clicks, impressions and position | Before proposing a new post, check one doesn't already cover it: then it's an **Update** |
+| `earlierIdeas` | last run's ideas and their status | Never repeat a dismissed key; keep open ones (same key, fresh numbers); skip ones marked written |
+
+Rules for ideas:
+- One idea = one post and one main keyword. Group close variants (singular/plural, with/without accents, word order) under
+  `related`, never as separate ideas. Never propose near-identical posts per country or city (scaled content).
+- **Update** when a post already targets the topic (give its `url`); **New** only when nothing covers it.
+- Respect the brand audience split (House rules): olim/aliyah topics → VNumber (EN/HE); keeping an Israeli number abroad → 011 Global.
+- Language and market must match: Spanish ideas for Spanish-speaking markets, etc. `market` = the main countries, e.g. "Brazil, Portugal".
+- Priority: **High** = solid volume (or many impressions in Search Console) in a corridor that sells, and we're not on page 1;
+  **Medium** = good fit, smaller volume; **Low** = long-tail or supporting post.
+- `why` cites the numbers (volume, our position/impressions, sign-ups for the corridor). Don't invent volumes: when the digest has
+  none (no Keyword Planner data), leave `volume` null and say so.
+- Off-topic searches we happen to show for (e.g. affiliate marketing, credit reports) are not ideas unless they lead to our products.
+
+```json
+{
+  "month": "2026-11",
+  "summary": "One sentence: the theme of this week's ideas.",
+  "items": [
+    {
+      "key": "idea:VNumber:pt:numero-americano-para-brasileiros",
+      "site": "VNumber", "lang": "pt", "market": "Brazil, Portugal",
+      "keyword": "número americano para brasileiros",
+      "related": ["número dos eua no brasil", "número virtual americano"],
+      "volume": 1900, "position": 14.2, "impressions": 2300,
+      "kind": "New", "priority": "High",
+      "url": "", "linkTo": "https://vnumber.com/pt/escolha-seu-numero/united-states/brazil",
+      "title": "Número americano para brasileiros: como ter um número dos EUA morando no Brasil",
+      "why": "1,900 searches/month in Brazil; we show at position 14; Brazil → US number is VNUMBER's top corridor (555 sign-ups in 3 months).",
+      "questions": ["Preciso de endereço nos EUA?", "Funciona no WhatsApp?", "Quanto custa por mês?"],
+      "notes": "Optional: angle, sources to cite, [confirm: …] for any product fact."
+    }
+  ]
+}
+```
+
+- `key` = `idea:<site>:<lang>:<slug of the main keyword>`; same topic next week → same key, so Written/Dismissed carries over.
+- Required: key, site, lang (en/es/pt/he), keyword, kind (New/Update), priority (High/Medium/Low), title (≤120), why. `url` is required for an Update.
 
 ## suggestions.json
 
