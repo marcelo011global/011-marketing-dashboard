@@ -179,7 +179,7 @@ snapshots in one doc each: `mkt_seoAudit/latest` (auditSync, Mon ~6am: status, n
 without alt, words + URL Inspection verdict/coverage for each site's top 40 pages and up to 20 new pages) and `mkt_seoSpeed/latest`
 (speedSync, Mon ~7am: PageSpeed Insights for top 8 pages × mobile/desktop; optional Script property PSI_API_KEY).
 `seo.js` renders sub-tabs (hash) Overview · All pages · Blog · Landing pages · Queries · Markets · New pages · Technical · Speed ·
-AI search · Paid vs organic · Alerts, with From/To month and Site filters, default the last full month vs the month before.
+AI search · Devices & funnel · Paid vs organic · Alerts, with From/To month and Site filters, default the last full month vs the month before.
 Paid vs organic reads mkt_markets + mkt_dailyStats on first open (brand 'vnumber' → VNumber, else 011 Global; GlobuSIM has no ad
 account). Alerts are computed in the page (traffic drops, staging landings from AI assistants, audit and speed issues).
 **Blog ideas** tab (Act on group, `ideas()` in seo.js): keywords/phrases to write about, from `mkt_seoBlogIdeas/latest`, written by the
@@ -187,6 +187,13 @@ weekly seo-suggestions run (`seo-agent.mjs ideas-digest` → `save-ideas`). Inpu
 volumes per site × language × countries, `keywordSync()` in AdsSync.gs, Mondays ~7am; seed topics in `KEYWORD_GROUPS`), Search
 Console gaps/questions, VNUMBER demand by country (mkt_vnEnroll) and existing blog posts. Written/Dismissed marks share
 `mkt_seoSuggestStatus` (idea keys start `idea:`). Hebrew text uses dir="auto".
+**Devices & funnel** tab (Business group, `devices()` in seo.js): GA4 by platform — Mobile / Desktop / Tablet web, iOS app, Android app
+(`segOf()`: GA4 platform iOS/Android = app, else deviceCategory) — from `mkt_seoDevice` [site, platform, device, os, channel, sessions, users,
+newUsers, engaged, keyEvents, purchases (ecommercePurchases), revenue (purchaseRevenue)] and `mkt_seoFunnel` [site, platform, device, channel,
+event, users, events] (users per GA4 event; SEO.FUNNEL_EVENTS always kept plus each site's top 25 events), both monthly from SeoSync's
+syncMonth_ (own try/catch; on a GA4 error the month's old docs are kept). Channel select filters everything. The funnel uses the FSTEPS
+events that every selected site sends: session_start first, purchase last, the rest ordered by users (sites order sign-up/checkout
+differently); "Funnel by platform" shows step-to-step rates, weakest red / strongest green. Users add up across months (noted on the page).
 Alerts also has a **Tracking check** (`trackCheck()` in seo.js) from `mkt_seoTracking/latest`, written by `trackingSync()` at the end of
 SeoSync's dailySync: per site per day, web orders (Reports API rows with creator `mobile_site`: VNUMBER enrollments, 011 Global new
 subscribers on non-Vnumber_ plans, GlobuSIM SIMs, 011 Global web recharges) vs GA4 `purchase` / `purchase_mr` events and Google Ads

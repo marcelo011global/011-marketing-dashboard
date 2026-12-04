@@ -130,4 +130,7 @@ In `telecom-deals-f155b`, enable:
    It reads the Reports API collections (`mkt_vnEnroll`, `mkt_subs`, `mkt_sims`, `mkt_mr`, written by ReportsSync.gs at ~4am) and
    `mkt_dailyStats`, so the script's account needs Firestore access (it already has it for writing).
 
+The SEO tab's **Devices & funnel** (`mkt_seoDevice`, `mkt_seoFunnel`) fills with `dailySync()` for this month and last; run `backfill()`
+once to load earlier months. If GA4 refuses a metric for one site the log says "Devices & funnel skipped" and the rest of the sync carries on.
+
 Firestore rules must let signed-in staff read the `mkt_seo*` collections (same as the other `mkt_*`).

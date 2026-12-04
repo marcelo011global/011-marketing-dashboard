@@ -21,6 +21,9 @@
  *   mkt_seoAi/{YYYY-MM}       [site, source, host, page, sessions, engaged, keyEvents]
  *                             sessions from AI assistants (GA4 channel "AI Assistant" or a known AI source)
  *   mkt_seoLanding/{YYYY-MM}  [site, host, page, channel, sessions, engaged, keyEvents]  GA4 landing pages, all channels
+ *   mkt_seoDevice/{YYYY-MM}   [site, platform, device, os, channel, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]
+ *                             GA4 by platform (web / iOS / Android) × device × OS × channel — SEO → Devices & funnel
+ *   mkt_seoFunnel/{YYYY-MM}   [site, platform, device, channel, event, users, events]   GA4 users per event (funnel steps)
  * posw = average position × impressions, so the page can sum and re-average positions.
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'seo-sync', syncedAt}.
  *
@@ -61,6 +64,11 @@ var SEO = {
   AUDIT_NEW: 20,     // new pages per site checked by auditSync()
   SPEED_TOP: 8,      // top pages per site tested by speedSync() (× mobile and desktop)
   PER_COUNTRY: 25,   // pages kept per country per site per month (Markets → click a country)
+  // Devices & funnel (mkt_seoDevice / mkt_seoFunnel): these events are always kept when a site sends them,
+  // plus the site's EVENTS_TOP most frequent events, so custom funnel steps show up too.
+  FUNNEL_EVENTS: ['session_start', 'page_view', 'view_item_list', 'view_item', 'select_item', 'add_to_cart', 'view_cart', 'begin_checkout',
+    'add_shipping_info', 'add_payment_info', 'sign_up', 'login', 'generate_lead', 'purchase', 'purchase_mr'],
+  EVENTS_TOP: 25,
 };
 (function () {
   var o = PropertiesService.getScriptProperties().getProperty('SEO_SITES');
@@ -129,7 +137,7 @@ function monthsBack_(n) {
 // All sites are read first; if any call fails nothing is written for that month, so
 // a doc never loses one site's rows because of a passing error.
 function syncMonth_(p) {
-  var out = { daily: [], pages: [], queries: [], markets: [], pageCountry: [], dailyType: [], ga4: [], ga4Type: [], ai: [], landing: [] };
+  var out = { daily: [], pages: [], queries: [], markets: [], pageCountry: [], dailyType: [], ga4: [], ga4Type: [], ai: [], landing: [], device: [], funnel: [] }, devErr = '';
   SEO.SITES.forEach(function (s) {
     var gq = function (dims) { return gsc_(s.gsc, { startDate: p.from, endDate: p.to, dimensions: dims, type: 'web', dataState: 'all' }); };
     var row = function (r) { return [r.clicks || 0, r.impressions || 0, round2_((r.position || 0) * (r.impressions || 0))]; };
@@ -174,6 +182,25 @@ function syncMonth_(p) {
       dimensions: [{ name: 'hostName' }, { name: 'landingPage' }, { name: 'sessionDefaultChannelGroup' }],
       metrics: metrics, limit: 5000, orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
     }).forEach(function (r) { out.landing.push([s.name, r.d[0], r.d[1], r.d[2]].concat(r.m)); });
+
+    // Devices & funnel (SEO → Devices & funnel). Own try/catch: a problem here never stops the SEO data above.
+    try {
+      var range = [{ startDate: p.from, endDate: p.to }];
+      ga4_(s.ga4, {
+        dateRanges: range, limit: 100000,
+        dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'operatingSystem' }, { name: 'sessionDefaultChannelGroup' }],
+        metrics: [{ name: 'sessions' }, { name: 'totalUsers' }, { name: 'newUsers' }, { name: 'engagedSessions' }, { name: 'keyEvents' }, { name: 'ecommercePurchases' }, { name: 'purchaseRevenue' }],
+      }).forEach(function (r) { out.device.push([s.name].concat(r.d, r.m)); });
+      var names = {};
+      ga4_(s.ga4, { dateRanges: range, dimensions: [{ name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: 200, orderBys: [{ metric: { metricName: 'eventCount' }, desc: true }] })
+        .forEach(function (r, i) { if (i < SEO.EVENTS_TOP || SEO.FUNNEL_EVENTS.indexOf(r.d[0]) >= 0) names[r.d[0]] = 1; });
+      if (Object.keys(names).length) ga4_(s.ga4, {
+        dateRanges: range, limit: 100000,
+        dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'sessionDefaultChannelGroup' }, { name: 'eventName' }],
+        metrics: [{ name: 'totalUsers' }, { name: 'eventCount' }],
+        dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(names) } } },
+      }).forEach(function (r) { out.funnel.push([s.name].concat(r.d, r.m)); });
+    } catch (e) { devErr = s.name + ': ' + e.message; Logger.log('Devices & funnel skipped (' + devErr + ')'); }
   });
 
   var writes = [], log = [p.key];
@@ -196,6 +223,10 @@ function syncMonth_(p) {
   put('mkt_seoGa4Type', ['day', 'site', 'type'].concat(a), out.ga4Type);
   put('mkt_seoAi', ['site', 'source', 'host', 'page'].concat(a), out.ai);
   put('mkt_seoLanding', ['site', 'host', 'page', 'channel'].concat(a), out.landing);
+  if (!devErr) {   // keep last good month on an error instead of writing half the sites
+    put('mkt_seoDevice', ['site', 'platform', 'device', 'os', 'channel', 'sessions', 'users', 'newUsers', 'engaged', 'keyEvents', 'purchases', 'revenue'], out.device);
+    put('mkt_seoFunnel', ['site', 'platform', 'device', 'channel', 'event', 'users', 'events'], out.funnel);
+  }
   commit_(writes);
   Logger.log(log.join(' · '));
 }
@@ -343,7 +374,7 @@ function perGroup_(rows, n) {
 
 // Keeps a doc under Firestore's size cap by dropping the rows with the fewest impressions / sessions.
 function fit_(cols, rows) {
-  var i = Math.max(cols.indexOf('impressions'), cols.indexOf('sessions'));
+  var i = Math.max(cols.indexOf('impressions'), cols.indexOf('sessions'), cols.indexOf('users'));
   while (rows.length && JSON.stringify(rows).length > SEO.MAX_DOC) {
     rows = rows.slice().sort(function (a, b) { return b[i] - a[i]; }).slice(0, Math.floor(rows.length * 0.9));
   }

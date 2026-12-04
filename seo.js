@@ -13,6 +13,8 @@
 //   mkt_seoDailyType [day, site, type, clicks, impressions, posw] · mkt_seoGa4Type [day, site, type, sessions, engaged, keyEvents]
 //                   per page type (Home / Blog / Landing / Site page) — the Overview "Pages" filter swaps these in
 //   mkt_vnEnroll    VNUMBER enrollments from ReportsSync (day, …, affiliate, count, amount, credit) — "SEO sales" tab
+//   mkt_seoDevice   [site, platform, device, os, channel, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]  GA4 by platform/device
+//   mkt_seoFunnel   [site, platform, device, channel, event, users, events]  GA4 users per event → Devices & funnel
 //   mkt_seoBingDaily [day, site, clicks, impressions] · mkt_seoBingQueries / mkt_seoBingPages [site, query|page, clicks, impressions, posw]
 //                   Bing Webmaster Tools (bingSync in SeoSync.gs; ~6 months of history)
 // posw = average position × impressions, so positions can be summed and re-averaged.
@@ -21,7 +23,7 @@
 //   mkt_seoSpeed/latest  PageSpeed Insights (Lighthouse + field data), mobile and desktop
 //   mkt_seoTracking/latest  daily web orders (Reports API) vs GA4 / Google Ads purchases → Alerts' tracking check
 // Paid vs organic also reads mkt_markets + mkt_dailyStats (the Ads/Meta syncs), on first open.
-// Views (hash): overview · pages · blog · landing · queries · markets · new · technical · speed · ai · paid · alerts
+// Views (hash): overview · pages · blog · landing · queries · markets · new · technical · speed · ai · devices · paid · alerts
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, getDocs, doc, getDoc, setDoc, query, where } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -41,14 +43,15 @@ const allowedEmail = e => ALLOWED.some(d => (e || '').toLowerCase().endsWith(d))
 
 const COLLS = { daily: 'mkt_seoDaily', pages: 'mkt_seoPages', queries: 'mkt_seoQueries', markets: 'mkt_seoMarkets', pageCountry: 'mkt_seoPageCountry', ga4: 'mkt_seoGa4', ai: 'mkt_seoAi', landing: 'mkt_seoLanding', dailyType: 'mkt_seoDailyType', ga4Type: 'mkt_seoGa4Type',
   vnEnroll: 'mkt_vnEnroll',   // VNUMBER enrollments (Reports API sync); affiliate seo-* = sale from an SEO page
-  bingDaily: 'mkt_seoBingDaily', bingQueries: 'mkt_seoBingQueries', bingPages: 'mkt_seoBingPages' };
+  bingDaily: 'mkt_seoBingDaily', bingQueries: 'mkt_seoBingQueries', bingPages: 'mkt_seoBingPages',
+  device: 'mkt_seoDevice', funnel: 'mkt_seoFunnel' };   // Devices & funnel (GA4 platform × device × OS × channel; users per event)
 const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed', tracking: 'mkt_seoTracking' };
 const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }];
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
-  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions'], ['ideas', 'Blog ideas']];
+  ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['devices', 'Devices & funnel'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions'], ['ideas', 'Blog ideas']];
 // The sub-tab bar shows the views in these groups.
-const GROUPS = [['Act on', ['suggest', 'ideas', 'alerts']], ['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'paid']]];
+const GROUPS = [['Act on', ['suggest', 'ideas', 'alerts']], ['Traffic', ['overview', 'pages', 'blog', 'landing', 'queries', 'markets']], ['Health', ['new', 'technical', 'speed']], ['Channels', ['ai', 'bing']], ['Business', ['sales', 'devices', 'paid']]];
 const PRESETS = [[1, 'Last month'], [3, '3 months'], [6, '6 months'], [12, '12 months']];
 // Ranking bands on the Queries tab (by average position).
 const BANDS = [['top', 'Top 3', 0, 3.5, 'var(--good)'], ['p1', 'Positions 4–10', 3.5, 10.5, 'var(--slate)'], ['p2', 'Page 2 (11–20)', 10.5, 20.5, 'var(--brand)'], ['deep', 'Beyond 20', 20.5, Infinity, 'var(--fg3)']];
@@ -233,7 +236,7 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open' };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open', dchan: '', fseg: '' };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
   const lastFull = st.to, iLast = keys.indexOf(lastFull);
   const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
@@ -350,12 +353,13 @@ function start(data, getPaid){
     const biOpen = (data.suggest?.ideas?.items || []).filter(i => passSite(i) && (data.suggest.status[i.id]?.status || 'open') === 'open');
     const bit = $('views').querySelector('[data-v="ideas"]');
     if (bit) bit.innerHTML = 'Blog ideas' + (biOpen.length ? ` <span class="pill p-low">${biOpen.length}</span>` : '');
-    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, paid, alerts, suggest, ideas })[v](ctx);
+    $('body').innerHTML = ({ overview, pages, blog, landing, queries, markets, new: newPages, technical, speed, ai, bing, sales, devices, paid, alerts, suggest, ideas })[v](ctx);
     $('kpis').innerHTML = (viewKpis || kpis).map(k => k.lead
       ? `<div class="kpi lead${k.spark ? '' : ' solo'}"><div class="kh"><span class="lbl">${esc(k.l)}</span>${hasPrev && k.d ? k.d : ''}</div><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${k.spark ? sparkSvg : ''}<span class="kn">${k.spark ? (spark.length ? 'Daily clicks · ' + period : '') + (hasPrev ? ' · prior ' + N(tp.clicks) : '') : esc(k.note || '')}</span></div>`
       : `<div class="kpi"><span class="lbl">${esc(k.l)}</span><span class="v${k.bad ? ' bad' : ''}">${k.v}</span>${hasPrev && k.d ? k.d : ''}${k.note ? `<span class="kn">${esc(k.note)}</span>` : ''}</div>`).join('');
     $('body').querySelectorAll('[data-more]').forEach(b => b.onclick = () => { st.open[b.dataset.more] = !st.open[b.dataset.more]; render(); });
     $('body').querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { st[b.dataset.seg] = b.dataset.val; render(); });
+    $('body').querySelectorAll('select[data-segsel]').forEach(x => x.onchange = () => { st[x.dataset.segsel] = x.value; render(); });
     $('body').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { location.hash = '#/' + b.dataset.go; });
     $('body').querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
       const [id, i] = b.dataset.sort.split(':'), cur = st.sort[id], col = +i;
@@ -917,6 +921,115 @@ function start(data, getPaid){
   }
 
   // ── Suggestions (seo-suggestions skill) ──
+  // ── Devices & funnel ── GA4 (SeoSync → mkt_seoDevice / mkt_seoFunnel): visits and purchases by platform
+  // (website on mobile / desktop / tablet, iOS app, Android app), operating system and channel, plus a funnel
+  // built from the GA4 events each site sends (users who fired each step's event).
+  const DSEGS = [['Mobile web', '#EE7805'], ['Desktop web', '#3A6EA5'], ['Tablet web', '#8A6FB0'], ['iOS app', '#2E8B57'], ['Android app', '#6B8E23'], ['Other', '#9A9AA0']];
+  const DSEGC = Object.fromEntries(DSEGS);
+  const segOf = r => {
+    const pl = String(r.platform || '').toLowerCase(), d = String(r.device || '').toLowerCase();
+    if (pl === 'ios') return 'iOS app';
+    if (pl === 'android') return 'Android app';
+    return d === 'mobile' ? 'Mobile web' : d === 'desktop' ? 'Desktop web' : d === 'tablet' ? 'Tablet web' : 'Other';
+  };
+  const segDot = s => `<span class="mk" style="background:${DSEGC[s] || '#888'}"></span>`;
+  // Funnel steps (GA4 events) and their labels; a step shows only when every selected site sends that event.
+  const FSTEPS = [['session_start', 'Visited the site'], ['view_item_list', 'Saw the plans'], ['view_item', 'Opened a product'], ['select_item', 'Picked a product'],
+    ['add_to_cart', 'Added to cart'], ['view_cart', 'Viewed the cart'], ['begin_checkout', 'Started checkout'], ['add_shipping_info', 'Shipping details'],
+    ['add_payment_info', 'Payment details'], ['sign_up', 'Created an account'], ['purchase', 'Purchased']];
+  function devices(ctx){
+    const { C, Pv, hasPrev } = ctx;
+    const chans = [...new Set([...C.device, ...C.funnel].map(r => r.channel))].sort((a, b) => sum(C.device.filter(r => r.channel === b), 'sessions') - sum(C.device.filter(r => r.channel === a), 'sessions'));
+    if (st.dchan && !chans.includes(st.dchan)) st.dchan = '';
+    const passCh = r => !st.dchan || r.channel === st.dchan;
+    const D = C.device.filter(passCh), DP = Pv.device.filter(passCh), F = C.funnel.filter(passCh);
+    if (!C.device.length && !C.funnel.length) {
+      setKpis([{ l: 'Sessions', v: '—', note: 'No device data yet' }]);
+      return panel('Devices & funnel', 'Not synced yet', `<p class="empty">No data for this period yet. It comes from GA4 through the nightly SEO sync (sync/SeoSync.gs → mkt_seoDevice and mkt_seoFunnel). After updating the script, run backfill() once to load past months.</p>`);
+    }
+    const M = ['sessions', 'users', 'newUsers', 'engaged', 'keyEvents', 'purchases', 'revenue'];
+    const agg = (rows, kf) => { const m = new Map(); rows.forEach(r => { const k = kf(r); const a = m.get(k) || m.set(k, { k, r, ...Object.fromEntries(M.map(x => [x, 0])) }).get(k); M.forEach(x => a[x] += +r[x] || 0); }); return m; };
+    const all = agg(D, () => 'all').get('all') || { sessions: 0 }, allP = agg(DP, () => 'all').get('all') || { sessions: 0 };
+    const hasRev = sum(C.device, 'revenue') > 0, hasApp = D.some(r => /app$/.test(segOf(r)));
+    const cr = a => a && a.sessions ? a.purchases / a.sessions : NaN;
+    const mob = rows => sum(rows.filter(r => segOf(r) === 'Mobile web' || /app$/.test(segOf(r))), 'sessions');
+    const bySeg = agg(D, segOf), segP = agg(DP, segOf);
+    const order = s => DSEGS.findIndex(x => x[0] === s);
+    const segList = [...bySeg.values()].sort((a, b) => b.sessions - a.sessions || order(a.k) - order(b.k));
+    const best = segList.filter(a => a.sessions >= 100).sort((a, b) => cr(b) - cr(a))[0];
+    setKpis([
+      { l: 'Sessions', v: N(all.sessions), d: delta(all.sessions, allP.sessions), note: (st.dchan || 'All channels') + ' · GA4' },
+      { l: hasApp ? 'Mobile share (web + app)' : 'Mobile share', v: P(mob(D) / all.sessions), d: delta(mob(D) / all.sessions, mob(DP) / allP.sessions), note: 'of sessions' },
+      { l: 'Purchases (GA4)', v: N(all.purchases), d: delta(all.purchases, allP.purchases) },
+      { l: 'Conversion rate', v: P(cr(all)), d: delta(cr(all), cr(allP)), note: 'purchases per session' },
+      hasRev ? { l: 'Revenue (GA4)', v: '$' + N(all.revenue), d: delta(all.revenue, allP.revenue) } : null,
+      best ? { l: 'Best converting', v: esc(best.k), note: P(cr(best)) + ' of sessions buy' } : null,
+    ]);
+
+    const vsPrior = (m, f = 'sessions') => hasPrev ? [{ l: 'Sessions vs prior', f: a => delta(a[f], m.get(a.k)?.[f] || 0), s: a => a[f] - (m.get(a.k)?.[f] || 0) }] : [];
+    const mcols = [
+      { l: 'Sessions', f: a => N(a.sessions), s: a => a.sessions }, { l: 'Share', f: a => P(a.sessions / all.sessions), s: a => a.sessions },
+      { l: 'Users', f: a => N(a.users), s: a => a.users }, { l: 'New users', f: a => P(a.newUsers / a.users), s: a => a.newUsers / a.users || 0 },
+      { l: 'Engaged', f: a => P(a.engaged / a.sessions), s: a => a.engaged / a.sessions || 0 },
+      { l: 'Purchases', f: a => N(a.purchases), s: a => a.purchases }, { l: 'Conv. rate', f: a => P(cr(a)), s: a => cr(a) || 0 },
+      ...(hasRev ? [{ l: 'Revenue', f: a => '$' + N(a.revenue), s: a => a.revenue }, { l: 'Per session', f: a => a.sessions ? '$' + (a.revenue / a.sessions).toFixed(2) : '—', s: a => a.revenue / a.sessions || 0 }] : []),
+    ];
+
+    // Funnel: users per step (event) for the chosen platform; steps every selected site sends.
+    const fsites = [...new Set(F.map(r => r.site))];
+    const fu = (rows, e) => sum(rows.filter(r => r.event === e), 'users');
+    // Sites send these events in different orders (account before or after checkout…), so between "Visited" and
+    // "Purchased" the steps go from most to fewest users: the funnel always narrows.
+    const fixedAt = e => e === 'session_start' ? -1 : e === 'purchase' ? 1 : 0;
+    const steps = FSTEPS.filter(([e]) => fsites.length && fsites.every(s => F.some(r => r.site === s && r.event === e && +r.users > 0)))
+      .sort((a, b) => fixedAt(a[0]) - fixedAt(b[0]) || fu(F, b[0]) - fu(F, a[0]));
+    const fseg = st.fseg && F.some(r => segOf(r) === st.fseg) ? st.fseg : '';
+    const fRows = fseg ? F.filter(r => segOf(r) === fseg) : F;
+    const vals = steps.map(([e]) => fu(fRows, e)), top = vals[0] || 0;
+    const missing = FSTEPS.filter(([e]) => !steps.some(x => x[0] === e) && F.some(r => r.event === e && +r.users > 0)).map(x => x[1]);
+    const segsF = DSEGS.map(x => x[0]).filter(s => F.some(r => segOf(r) === s && r.event === 'session_start' && +r.users > 0));
+    const fbar = steps.map(([e, l], i) => {
+      const v = vals[i], prev = i ? vals[i - 1] : 0, w = top ? Math.max(1.5, v / top * 100) : 0;
+      return `<div class="fnr"><div class="fl">${esc(l)}<small>${esc(e)}</small></div>
+        <div class="fnb" role="img" aria-label="${esc(l)}: ${N(v)} users"><i style="width:${w.toFixed(1)}%;background:${fseg ? DSEGC[fseg] : 'var(--fg)'}"></i></div>
+        <div class="fnv">${N(v)}<small>${i ? `<span class="${prev && v / prev < .3 ? 'drop' : ''}">${P(v / prev)} of previous</span> · ${P(v / top)} of visitors` : 'users'}</small></div></div>`;
+    }).join('');
+    const ftools = `<div class="tools">${seg('fseg', [['', 'All platforms'], ...segsF.map(s => [s, s])])}</div>`;
+    const funnelPanel = steps.length >= 2
+      ? `<section class="panel"><div class="ph"><h2>Funnel${fseg ? ' · ' + esc(fseg) : ''}</h2><p class="note">GA4 users who reached each step${st.site ? '' : ' · steps all selected sites send'}${missing.length ? ' · not shown: ' + esc(missing.join(', ')) + (st.site ? '' : ' (pick one site)') : ''}</p>${ftools}</div><div class="fnl">${fbar}</div>
+        <p class="note fnfoot">Users are counted per month, so over several months a person can count more than once. Purchases here are GA4's; the Alerts tab's tracking check compares them with real orders.</p></section>`
+      : panel('Funnel', 'GA4 events', `<p class="empty">${F.length ? 'This selection has fewer than two funnel steps. GA4 only records ' + esc([...new Set(F.map(r => r.event))].slice(0, 12).join(', ')) + '. Add the ecommerce events (view_item, begin_checkout, add_payment_info…) on the site to see where people drop off.' : 'No funnel events synced yet.'}</p>`);
+
+    // Step-to-step conversion by platform: where each platform loses people.
+    const cmp = steps.length >= 2 ? (() => {
+      const segV = segsF.map(s => { const rows = F.filter(r => segOf(r) === s); return { s, v: steps.map(([e]) => fu(rows, e)) }; });
+      const head = `<tr><th class="tx">Step</th>${segV.map(x => `<th>${segDot(x.s)}${esc(x.s)}</th>`).join('')}</tr>`;
+      const body = steps.map(([e, l], i) => `<tr><td class="name">${esc(l)}</td>${segV.map(x => {
+        const v = x.v[i], p = i ? x.v[i - 1] : 0, rate = i && p ? v / p : NaN;
+        const rates = segV.map(y => i && y.v[i - 1] ? y.v[i] / y.v[i - 1] : NaN).filter(isFinite), lo = Math.min(...rates), hi = Math.max(...rates);
+        const cls = i && segV.length > 1 && x.v[0] >= 50 ? (rate === lo && lo < hi ? ' class="bad"' : rate === hi && lo < hi ? ' class="good"' : '') : '';
+        return `<td${cls}>${i ? P(rate) : N(v)}<small class="sub">${i ? N(v) + ' users' : 'users'}</small></td>`;
+      }).join('')}</tr>`).join('') + `<tr class="tot"><td class="name">Overall</td>${segV.map(x => `<td>${P(x.v[x.v.length - 1] / x.v[0])}</td>`).join('')}</tr>`;
+      return `<section class="panel"><div class="ph"><h2>Funnel by platform</h2><p class="note">Share of the previous step that continued · weakest platform per step in red, strongest in green</p></div><div class="tbl"><table class="fncmp"><thead>${head}</thead><tbody>${body}</tbody></table></div></section>`;
+    })() : '';
+
+    const os = [...agg(D, r => segOf(r).replace(/ (web|app)$/, '') + '|' + r.os).values()].sort((a, b) => b.sessions - a.sessions);
+    const osP = agg(DP, r => segOf(r).replace(/ (web|app)$/, '') + '|' + r.os);
+    const chRows = [...agg(C.device, r => r.channel).values()].sort((a, b) => b.sessions - a.sessions);
+    const chSeg = (ch, s) => agg(C.device.filter(r => r.channel === ch && segOf(r) === s), () => 1).get(1);
+    const chCr = s => ({ l: s + ' conv.', f: a => { const x = chSeg(a.k, s); return x && x.sessions >= 20 ? P(cr(x)) : '—'; }, s: a => cr(chSeg(a.k, s)) || 0 });
+    const siteTbl = !st.site ? table('dsite', 'By site and platform', 'Sessions and purchases per site', [
+      { l: 'Site · platform', f: a => siteDot(a.r.site) + esc(a.r.site) + ' · ' + segDot(segOf(a.r)) + esc(segOf(a.r)), t: a => a.k }, ...mcols.filter(c => c.l !== 'Share')],
+      [...agg(D, r => r.site + '|' + segOf(r)).values()].sort((a, b) => a.r.site.localeCompare(b.r.site) || b.sessions - a.sessions), { limit: 18, wide: true }) : '';
+
+    const tools = `<div class="tools"><label class="lbl" for="dchan">Channel</label><select id="dchan" data-segsel="dchan">${[['', 'All channels'], ...chans.map(c => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${st.dchan === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+    return `${table('dseg', 'By platform & device', 'Website on mobile / desktop / tablet and the apps · GA4', [{ l: 'Platform', f: a => segDot(a.k) + esc(a.k), t: a => a.k }, ...mcols, ...vsPrior(segP)], segList, { limit: 10, wide: true, tools })}
+      ${funnelPanel}${cmp}
+      ${table('dos', 'By operating system', 'Device type · OS', [{ l: 'OS', f: a => esc(a.k.split('|')[1] || '(not set)') + ' <small class="sub">' + esc(a.k.split('|')[0]) + '</small>', t: a => a.k }, mcols[0], mcols[1], mcols[4], mcols[5], mcols[6], ...vsPrior(osP)], os, { limit: 10, wide: true })}
+      ${table('dchtbl', 'By channel', 'Where visits come from · conversion on each platform (20+ sessions)', [{ l: 'Channel', f: a => esc(a.k), t: a => a.k }, mcols[0], { l: 'Mobile share', f: a => P(mob(C.device.filter(r => r.channel === a.k)) / a.sessions), s: a => mob(C.device.filter(r => r.channel === a.k)) / a.sessions || 0 }, mcols[5], mcols[6], chCr('Mobile web'), chCr('Desktop web')], chRows, { limit: 12, wide: true })}
+      ${siteTbl}`;
+  }
+
   function suggest(){
     const S = data.suggest || { items: [], status: {} };
     const items = (S.items || []).filter(passSt), stOf = i => S.status[i.id]?.status || 'open';
