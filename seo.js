@@ -13,8 +13,8 @@
 //   mkt_seoDailyType [day, site, type, clicks, impressions, posw] · mkt_seoGa4Type [day, site, type, sessions, engaged, keyEvents]
 //                   per page type (Home / Blog / Landing / Site page) — the Overview "Pages" filter swaps these in
 //   mkt_vnEnroll    VNUMBER enrollments from ReportsSync (day, …, affiliate, count, amount, credit) — "SEO sales" tab
-//   mkt_seoDevice   [site, platform, device, os, channel, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]  GA4 by platform/device
-//   mkt_seoFunnel   [site, platform, device, channel, event, users, events]  GA4 users per event → Devices & funnel
+//   mkt_seoDevice   [site, platform, device, os, source, ptype, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]  GA4 by platform/device
+//   mkt_seoFunnel   [site, platform, device, source, ptype, event, users, events]  GA4 users per funnel event → Devices & funnel
 //   mkt_seoBingDaily [day, site, clicks, impressions] · mkt_seoBingQueries / mkt_seoBingPages [site, query|page, clicks, impressions, posw]
 //                   Bing Webmaster Tools (bingSync in SeoSync.gs; ~6 months of history)
 // posw = average position × impressions, so positions can be summed and re-averaged.
@@ -236,7 +236,7 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open', dchan: '', fseg: '' };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open', dsrc: '', dptype: '', fseg: '' };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
   const lastFull = st.to, iLast = keys.indexOf(lastFull);
   const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
@@ -936,13 +936,22 @@ function start(data, getPaid){
   // Funnel steps (GA4 events) and their labels; a step shows only when every selected site sends that event.
   const FSTEPS = [['session_start', 'Visited the site'], ['view_item_list', 'Saw the plans'], ['view_item', 'Opened a product'], ['select_item', 'Picked a product'],
     ['add_to_cart', 'Added to cart'], ['view_cart', 'Viewed the cart'], ['begin_checkout', 'Started checkout'], ['add_shipping_info', 'Shipping details'],
+    ['checkout_s1_personal_info', 'Entered their details'], ['checkout_s1_send_code', 'Asked for the SMS code'], ['checkout_s1_check_code', 'Verified the SMS code'],
     ['add_payment_info', 'Payment details'], ['sign_up', 'Created an account'], ['purchase', 'Purchased']];
+  // Landing-page types (same rules as pageType()) for the Pages filter; 'Site page' shows as Other.
+  const DPT = [['', 'All pages'], ['Home', 'Home'], ['Blog', 'Blog'], ['Landing', 'Landing'], ['Site page', 'Other']];
+  const ptLabel = t => t === 'Site page' ? 'Other pages' : t ? t + ' pages' : '';
   function devices(ctx){
     const { C, Pv, hasPrev } = ctx;
-    const chans = [...new Set([...C.device, ...C.funnel].map(r => r.channel))].sort((a, b) => sum(C.device.filter(r => r.channel === b), 'sessions') - sum(C.device.filter(r => r.channel === a), 'sessions'));
-    if (st.dchan && !chans.includes(st.dchan)) st.dchan = '';
-    const passCh = r => !st.dchan || r.channel === st.dchan;
-    const D = C.device.filter(passCh), DP = Pv.device.filter(passCh), F = C.funnel.filter(passCh);
+    // Filters: Source (srcGroup_ in SeoSync: Google Ads, Meta Ads, SEO…) and landing-page type. Months synced before
+    // these existed have a GA4 channel instead of a source and no page type.
+    const srcOf = r => r.source || r.channel || 'Unassigned / other', ptOf = r => r.ptype || '';
+    const hasPt = C.device.some(r => r.ptype);
+    const srcs = [...new Set([...C.device, ...C.funnel].map(srcOf))].sort((a, b) => sum(C.device.filter(r => srcOf(r) === b), 'sessions') - sum(C.device.filter(r => srcOf(r) === a), 'sessions'));
+    if (st.dsrc && !srcs.includes(st.dsrc)) st.dsrc = '';
+    if (!hasPt) st.dptype = '';
+    const passSrc = r => !st.dsrc || srcOf(r) === st.dsrc, passPt = r => !st.dptype || ptOf(r) === st.dptype, passF = r => passSrc(r) && passPt(r);
+    const D = C.device.filter(passF), DP = Pv.device.filter(passF), F = C.funnel.filter(passF);
     if (!C.device.length && !C.funnel.length) {
       setKpis([{ l: 'Sessions', v: '—', note: 'No device data yet' }]);
       return panel('Devices & funnel', 'Not synced yet', `<p class="empty">No data for this period yet. It comes from GA4 through the nightly SEO sync (sync/SeoSync.gs → mkt_seoDevice and mkt_seoFunnel). After updating the script, run backfill() once to load past months.</p>`);
@@ -958,7 +967,7 @@ function start(data, getPaid){
     const segList = [...bySeg.values()].sort((a, b) => b.sessions - a.sessions || order(a.k) - order(b.k));
     const best = segList.filter(a => a.sessions >= 100).sort((a, b) => cr(b) - cr(a))[0];
     setKpis([
-      { l: 'Sessions', v: N(all.sessions), d: delta(all.sessions, allP.sessions), note: (st.dchan || 'All channels') + ' · GA4' },
+      { l: 'Sessions', v: N(all.sessions), d: delta(all.sessions, allP.sessions), note: (st.dsrc || 'All sources') + (st.dptype ? ' · ' + ptLabel(st.dptype) : '') + ' · GA4' },
       { l: hasApp ? 'Mobile share (web + app)' : 'Mobile share', v: P(mob(D) / all.sessions), d: delta(mob(D) / all.sessions, mob(DP) / allP.sessions), note: 'of sessions' },
       { l: 'Purchases (GA4)', v: N(all.purchases), d: delta(all.purchases, allP.purchases) },
       { l: 'Conversion rate', v: P(cr(all)), d: delta(cr(all), cr(allP)), note: 'purchases per session' },
@@ -1015,18 +1024,29 @@ function start(data, getPaid){
 
     const os = [...agg(D, r => segOf(r).replace(/ (web|app)$/, '') + '|' + r.os).values()].sort((a, b) => b.sessions - a.sessions);
     const osP = agg(DP, r => segOf(r).replace(/ (web|app)$/, '') + '|' + r.os);
-    const chRows = [...agg(C.device, r => r.channel).values()].sort((a, b) => b.sessions - a.sessions);
-    const chSeg = (ch, s) => agg(C.device.filter(r => r.channel === ch && segOf(r) === s), () => 1).get(1);
+    // By source ignores the Source filter (and By page type the Pages filter), so each compares all of its values.
+    const SD = C.device.filter(passPt), SDP = Pv.device.filter(passPt), PD = C.device.filter(passSrc), PDP = Pv.device.filter(passSrc);
+    const chRows = [...agg(SD, srcOf).values()].sort((a, b) => b.sessions - a.sessions), chP = agg(SDP, srcOf);
+    const chSeg = (src, s) => agg(SD.filter(r => srcOf(r) === src && segOf(r) === s), () => 1).get(1);
     const chCr = s => ({ l: s + ' conv.', f: a => { const x = chSeg(a.k, s); return x && x.sessions >= 20 ? P(cr(x)) : '—'; }, s: a => cr(chSeg(a.k, s)) || 0 });
+    const allS = sum(SD, 'sessions'), allPt = sum(PD, 'sessions');
+    const ptRows = hasPt ? [...agg(PD, ptOf).values()].sort((a, b) => b.sessions - a.sessions) : [], ptP = agg(PDP, ptOf);
+    const pick = (key, v, html) => `<button type="button" class="linkbtn${st[key] === v ? ' on' : ''}" data-seg="${key}" data-val="${st[key] === v ? '' : esc(v)}" title="${st[key] === v ? 'Show all again' : 'Show only this'}">${html}</button>`;
     const siteTbl = !st.site ? table('dsite', 'By site and platform', 'Sessions and purchases per site', [
       { l: 'Site · platform', f: a => siteDot(a.r.site) + esc(a.r.site) + ' · ' + segDot(segOf(a.r)) + esc(segOf(a.r)), t: a => a.k }, ...mcols.filter(c => c.l !== 'Share')],
       [...agg(D, r => r.site + '|' + segOf(r)).values()].sort((a, b) => a.r.site.localeCompare(b.r.site) || b.sessions - a.sessions), { limit: 18, wide: true }) : '';
 
-    const tools = `<div class="tools"><label class="lbl" for="dchan">Channel</label><select id="dchan" data-segsel="dchan">${[['', 'All channels'], ...chans.map(c => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${st.dchan === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
-    return `${table('dseg', 'By platform & device', 'Website on mobile / desktop / tablet and the apps · GA4', [{ l: 'Platform', f: a => segDot(a.k) + esc(a.k), t: a => a.k }, ...mcols, ...vsPrior(segP)], segList, { limit: 10, wide: true, tools })}
+    const tools = `<div class="tools dfilters"><label class="lbl" for="dsrc">Source</label><select id="dsrc" data-segsel="dsrc">${[['', 'All sources'], ...srcs.map(c => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${st.dsrc === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${hasPt ? `<span class="lbl">Pages</span>${seg('dptype', DPT)}` : ''}</div>`;
+    const srcNote = 'Google Ads, Meta Ads, SEO (organic search), AI assistants… from GA4 channel + source · click one to filter' + (st.dptype ? ' · ' + ptLabel(st.dptype) : '');
+    return `${table('dseg', 'By platform & device', 'Website on mobile / desktop / tablet and the apps · GA4' + (hasPt ? '' : ' · run backfill() again for the Pages filter'), [{ l: 'Platform', f: a => segDot(a.k) + esc(a.k), t: a => a.k }, ...mcols, ...vsPrior(segP)], segList, { limit: 10, wide: true, tools })}
       ${funnelPanel}${cmp}
+      ${table('dsrctbl', 'By source', srcNote, [{ l: 'Source', f: a => pick('dsrc', a.k, esc(a.k)), t: a => a.k }, { ...mcols[0] }, { l: 'Share', f: a => P(a.sessions / allS), s: a => a.sessions },
+        { l: 'Mobile share', f: a => P(mob(SD.filter(r => srcOf(r) === a.k)) / a.sessions), s: a => mob(SD.filter(r => srcOf(r) === a.k)) / a.sessions || 0 }, mcols[4], mcols[5], mcols[6], chCr('Mobile web'), chCr('Desktop web'),
+        ...(hasRev ? [mcols[7]] : []), ...vsPrior(chP)], chRows, { limit: 12, wide: true })}
+      ${hasPt ? table('dpttbl', 'By landing page', 'Where the visit started · Home, Blog, Landing (lp. sites, /lp/ /landing/ /promo/…) or Other' + (st.dsrc ? ' · ' + st.dsrc : '') + ' · click one to filter', [{ l: 'Pages', f: a => pick('dptype', a.k, esc(ptLabel(a.k))), t: a => a.k }, { ...mcols[0] }, { l: 'Share', f: a => P(a.sessions / allPt), s: a => a.sessions },
+        { l: 'Mobile share', f: a => P(mob(PD.filter(r => ptOf(r) === a.k)) / a.sessions), s: a => mob(PD.filter(r => ptOf(r) === a.k)) / a.sessions || 0 }, mcols[4], mcols[5], mcols[6], ...(hasRev ? [mcols[7]] : []), ...vsPrior(ptP)], ptRows, { limit: 6, wide: true }) : ''}
       ${table('dos', 'By operating system', 'Device type · OS', [{ l: 'OS', f: a => esc(a.k.split('|')[1] || '(not set)') + ' <small class="sub">' + esc(a.k.split('|')[0]) + '</small>', t: a => a.k }, mcols[0], mcols[1], mcols[4], mcols[5], mcols[6], ...vsPrior(osP)], os, { limit: 10, wide: true })}
-      ${table('dchtbl', 'By channel', 'Where visits come from · conversion on each platform (20+ sessions)', [{ l: 'Channel', f: a => esc(a.k), t: a => a.k }, mcols[0], { l: 'Mobile share', f: a => P(mob(C.device.filter(r => r.channel === a.k)) / a.sessions), s: a => mob(C.device.filter(r => r.channel === a.k)) / a.sessions || 0 }, mcols[5], mcols[6], chCr('Mobile web'), chCr('Desktop web')], chRows, { limit: 12, wide: true })}
       ${siteTbl}`;
   }
 

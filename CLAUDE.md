@@ -188,12 +188,16 @@ volumes per site × language × countries, `keywordSync()` in AdsSync.gs, Monday
 Console gaps/questions, VNUMBER demand by country (mkt_vnEnroll) and existing blog posts. Written/Dismissed marks share
 `mkt_seoSuggestStatus` (idea keys start `idea:`). Hebrew text uses dir="auto".
 **Devices & funnel** tab (Business group, `devices()` in seo.js): GA4 by platform — Mobile / Desktop / Tablet web, iOS app, Android app
-(`segOf()`: GA4 platform iOS/Android = app, else deviceCategory) — from `mkt_seoDevice` [site, platform, device, os, channel, sessions, users,
-newUsers, engaged, keyEvents, purchases (ecommercePurchases), revenue (purchaseRevenue)] and `mkt_seoFunnel` [site, platform, device, channel,
-event, users, events] (users per GA4 event; SEO.FUNNEL_EVENTS always kept plus each site's top 25 events), both monthly from SeoSync's
-syncMonth_ (own try/catch; on a GA4 error the month's old docs are kept). Channel select filters everything. The funnel uses the FSTEPS
-events that every selected site sends: session_start first, purchase last, the rest ordered by users (sites order sign-up/checkout
-differently); "Funnel by platform" shows step-to-step rates, weakest red / strongest green. Users add up across months (noted on the page).
+(`segOf()`: GA4 platform iOS/Android = app, else deviceCategory) — from `mkt_seoDevice` [site, platform, device, os, source, ptype, sessions,
+users, newUsers, engaged, keyEvents, purchases (ecommercePurchases), revenue (purchaseRevenue)] and `mkt_seoFunnel` [site, platform, device,
+source, ptype, event, users, events] (users per SEO.FUNNEL_EVENTS event), monthly from SeoSync's syncMonth_ (own try/catch; on a GA4 error the
+month's old docs are kept). `source` = `srcGroup_(channel, sessionSource)`: Google Ads, Meta Ads (Meta sources unless Organic Social/Referral),
+SEO (organic search), AI assistants, Direct, Social (organic), Email, Referral, Other ads, Unassigned / other. `ptype` = landing-page type via
+one GA4 request per type (`ptFilters_()`, same regexes as pageType_). Filters: Source select + Pages (Home/Blog/Landing/Other); By source
+ignores the Source filter and By landing page the Pages filter (click a row to filter). Months synced before these columns have `channel`
+and no `ptype` (the page falls back). Funnel: FSTEPS events every selected site sends (incl. the sites' checkout_s1_send_code / check_code SMS
+steps), session_start first, purchase last, the rest by users; "Funnel by platform" shows step rates, weakest red / strongest green.
+Users add up across months and source/page groups (noted on the page).
 Alerts also has a **Tracking check** (`trackCheck()` in seo.js) from `mkt_seoTracking/latest`, written by `trackingSync()` at the end of
 SeoSync's dailySync: per site per day, web orders (Reports API rows with creator `mobile_site`: VNUMBER enrollments, 011 Global new
 subscribers on non-Vnumber_ plans, GlobuSIM SIMs, 011 Global web recharges) vs GA4 `purchase` / `purchase_mr` events and Google Ads

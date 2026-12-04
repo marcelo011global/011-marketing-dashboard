@@ -21,9 +21,9 @@
  *   mkt_seoAi/{YYYY-MM}       [site, source, host, page, sessions, engaged, keyEvents]
  *                             sessions from AI assistants (GA4 channel "AI Assistant" or a known AI source)
  *   mkt_seoLanding/{YYYY-MM}  [site, host, page, channel, sessions, engaged, keyEvents]  GA4 landing pages, all channels
- *   mkt_seoDevice/{YYYY-MM}   [site, platform, device, os, channel, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]
- *                             GA4 by platform (web / iOS / Android) × device × OS × channel — SEO → Devices & funnel
- *   mkt_seoFunnel/{YYYY-MM}   [site, platform, device, channel, event, users, events]   GA4 users per event (funnel steps)
+ *   mkt_seoDevice/{YYYY-MM}   [site, platform, device, os, source, ptype, sessions, users, newUsers, engaged, keyEvents, purchases, revenue]
+ *                             GA4 by platform (web / iOS / Android) × device × OS × source group (srcGroup_) × landing-page type
+ *   mkt_seoFunnel/{YYYY-MM}   [site, platform, device, source, ptype, event, users, events]   GA4 users per funnel event
  * posw = average position × impressions, so the page can sum and re-average positions.
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'seo-sync', syncedAt}.
  *
@@ -64,12 +64,42 @@ var SEO = {
   AUDIT_NEW: 20,     // new pages per site checked by auditSync()
   SPEED_TOP: 8,      // top pages per site tested by speedSync() (× mobile and desktop)
   PER_COUNTRY: 25,   // pages kept per country per site per month (Markets → click a country)
-  // Devices & funnel (mkt_seoDevice / mkt_seoFunnel): these events are always kept when a site sends them,
-  // plus the site's EVENTS_TOP most frequent events, so custom funnel steps show up too.
-  FUNNEL_EVENTS: ['session_start', 'page_view', 'view_item_list', 'view_item', 'select_item', 'add_to_cart', 'view_cart', 'begin_checkout',
-    'add_shipping_info', 'add_payment_info', 'sign_up', 'login', 'generate_lead', 'purchase', 'purchase_mr'],
-  EVENTS_TOP: 25,
+  // Devices & funnel (mkt_seoDevice / mkt_seoFunnel): the GA4 events kept as funnel steps (ecommerce + the sites' own checkout steps).
+  FUNNEL_EVENTS: ['session_start', 'view_item_list', 'view_item', 'select_item', 'add_to_cart', 'view_cart', 'begin_checkout',
+    'checkout_s1_personal_info', 'checkout_s1_send_code', 'checkout_s1_check_code', 'add_shipping_info', 'add_payment_info',
+    'sign_up', 'generate_lead', 'purchase', 'purchase_mr'],
 };
+
+// Where a visit came from, for Devices & funnel: GA4 channel group + session source → Google Ads, Meta Ads, SEO, …
+function srcGroup_(ch, src) {
+  var s = String(src || '').toLowerCase(), paid = /^paid|cross-network|display/i.test(ch);
+  if (ch === 'Organic Search') return 'SEO (organic search)';
+  if (ch === 'AI Assistant' || new RegExp(SEO.AI_SOURCES, 'i').test(s)) return 'AI assistants';
+  // Meta: organic posts arrive as Organic Social / Referral; anything else from Meta (paid, or a UTM medium GA4 doesn't know) is ads.
+  if (/facebook|instagram|^fb$|^ig$|^meta|messenger|audience.?network/.test(s)) return ch === 'Organic Social' || ch === 'Referral' ? 'Social (organic)' : 'Meta Ads';
+  if (paid && /google|youtube|doubleclick|dv360/.test(s)) return 'Google Ads';
+  if (paid) return 'Other ads';
+  if (ch === 'Direct') return 'Direct';
+  if (ch === 'Organic Social') return 'Social (organic)';
+  if (ch === 'Email') return 'Email';
+  if (ch === 'Referral') return 'Referral';
+  return 'Unassigned / other';
+}
+// GA4 filters for the landing-page types, the same rules as pageType_() (Home, Blog, Landing, Site page).
+function ptFilters_() {
+  var lp = function (type, value) { return { filter: { fieldName: 'landingPage', stringFilter: { matchType: type, value: value, caseSensitive: false } } }; };
+  var not = function (e) { return { notExpression: e }; };
+  var home = lp('FULL_REGEXP', '/([a-z]{2}(-[a-z]{2})?/?)?');
+  var blog = lp('PARTIAL_REGEXP', '/(blogs?|news|articles?|posts?|guides?)(/|$)');
+  var land = { orGroup: { expressions: [lp('PARTIAL_REGEXP', '/(lp|landing|go|promo|offers?)(/|$)'),
+    { filter: { fieldName: 'hostName', stringFilter: { matchType: 'PARTIAL_REGEXP', value: '^lp[.-]', caseSensitive: false } } }] } };
+  return [
+    { t: 'Home', f: home },
+    { t: 'Blog', f: { andGroup: { expressions: [not(home), blog] } } },
+    { t: 'Landing', f: { andGroup: { expressions: [not(home), not(blog), land] } } },
+    { t: 'Site page', f: { andGroup: { expressions: [not(home), not(blog), not(land)] } } },
+  ];
+}
 (function () {
   var o = PropertiesService.getScriptProperties().getProperty('SEO_SITES');
   if (o) SEO.SITES = JSON.parse(o);
@@ -184,22 +214,26 @@ function syncMonth_(p) {
     }).forEach(function (r) { out.landing.push([s.name, r.d[0], r.d[1], r.d[2]].concat(r.m)); });
 
     // Devices & funnel (SEO → Devices & funnel). Own try/catch: a problem here never stops the SEO data above.
+    // One GA4 request per landing-page type (filtered, so landingPage needn't be a dimension); rows are summed
+    // into source groups (srcGroup_) to stay small.
     try {
-      var range = [{ startDate: p.from, endDate: p.to }];
-      ga4_(s.ga4, {
-        dateRanges: range, limit: 100000,
-        dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'operatingSystem' }, { name: 'sessionDefaultChannelGroup' }],
-        metrics: [{ name: 'sessions' }, { name: 'totalUsers' }, { name: 'newUsers' }, { name: 'engagedSessions' }, { name: 'keyEvents' }, { name: 'ecommercePurchases' }, { name: 'purchaseRevenue' }],
-      }).forEach(function (r) { out.device.push([s.name].concat(r.d, r.m)); });
-      var names = {};
-      ga4_(s.ga4, { dateRanges: range, dimensions: [{ name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: 200, orderBys: [{ metric: { metricName: 'eventCount' }, desc: true }] })
-        .forEach(function (r, i) { if (i < SEO.EVENTS_TOP || SEO.FUNNEL_EVENTS.indexOf(r.d[0]) >= 0) names[r.d[0]] = 1; });
-      if (Object.keys(names).length) ga4_(s.ga4, {
-        dateRanges: range, limit: 100000,
-        dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'sessionDefaultChannelGroup' }, { name: 'eventName' }],
-        metrics: [{ name: 'totalUsers' }, { name: 'eventCount' }],
-        dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(names) } } },
-      }).forEach(function (r) { out.funnel.push([s.name].concat(r.d, r.m)); });
+      var range = [{ startDate: p.from, endDate: p.to }], dev = {}, fun = {};
+      var add = function (m, key, vals) { var a = m[key] || (m[key] = vals.map(function () { return 0; })); vals.forEach(function (v, i) { a[i] += v; }); };
+      ptFilters_().forEach(function (pt) {
+        ga4_(s.ga4, {
+          dateRanges: range, limit: 100000, dimensionFilter: pt.f,
+          dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'operatingSystem' }, { name: 'sessionDefaultChannelGroup' }, { name: 'sessionSource' }],
+          metrics: [{ name: 'sessions' }, { name: 'totalUsers' }, { name: 'newUsers' }, { name: 'engagedSessions' }, { name: 'keyEvents' }, { name: 'ecommercePurchases' }, { name: 'purchaseRevenue' }],
+        }).forEach(function (r) { add(dev, [r.d[0], r.d[1], r.d[2], srcGroup_(r.d[3], r.d[4]), pt.t].join('\u0001'), r.m); });
+        ga4_(s.ga4, {
+          dateRanges: range, limit: 100000,
+          dimensionFilter: { andGroup: { expressions: [pt.f, { filter: { fieldName: 'eventName', inListFilter: { values: SEO.FUNNEL_EVENTS } } }] } },
+          dimensions: [{ name: 'platform' }, { name: 'deviceCategory' }, { name: 'sessionDefaultChannelGroup' }, { name: 'sessionSource' }, { name: 'eventName' }],
+          metrics: [{ name: 'totalUsers' }, { name: 'eventCount' }],
+        }).forEach(function (r) { add(fun, [r.d[0], r.d[1], srcGroup_(r.d[2], r.d[3]), pt.t, r.d[4]].join('\u0001'), r.m); });
+      });
+      Object.keys(dev).forEach(function (k) { out.device.push([s.name].concat(k.split('\u0001'), dev[k].map(round2_))); });
+      Object.keys(fun).forEach(function (k) { out.funnel.push([s.name].concat(k.split('\u0001'), fun[k])); });
     } catch (e) { devErr = s.name + ': ' + e.message; Logger.log('Devices & funnel skipped (' + devErr + ')'); }
   });
 
@@ -224,8 +258,8 @@ function syncMonth_(p) {
   put('mkt_seoAi', ['site', 'source', 'host', 'page'].concat(a), out.ai);
   put('mkt_seoLanding', ['site', 'host', 'page', 'channel'].concat(a), out.landing);
   if (!devErr) {   // keep last good month on an error instead of writing half the sites
-    put('mkt_seoDevice', ['site', 'platform', 'device', 'os', 'channel', 'sessions', 'users', 'newUsers', 'engaged', 'keyEvents', 'purchases', 'revenue'], out.device);
-    put('mkt_seoFunnel', ['site', 'platform', 'device', 'channel', 'event', 'users', 'events'], out.funnel);
+    put('mkt_seoDevice', ['site', 'platform', 'device', 'os', 'source', 'ptype', 'sessions', 'users', 'newUsers', 'engaged', 'keyEvents', 'purchases', 'revenue'], out.device);
+    put('mkt_seoFunnel', ['site', 'platform', 'device', 'source', 'ptype', 'event', 'users', 'events'], out.funnel);
   }
   commit_(writes);
   Logger.log(log.join(' · '));
