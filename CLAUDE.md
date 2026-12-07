@@ -173,7 +173,8 @@ GA4 Data API with its own OAuth token (no keys) nightly at ~5am and writes month
 impressions per site per month), `mkt_seoMarkets` [site, country, device, …], `mkt_seoGa4` [day, site, channel, sessions,
 engaged, keyEvents], `mkt_seoAi` (GA4 sessions whose channel is "AI Assistant" or whose source is a known AI assistant).
 posw = position × impressions so positions re-average correctly. Sites: VNumber (GA4 463884649), 011 Global (254146485),
-GlobuSIM (351943909); Search Console properties default to sc-domain:… (override with Script property SEO_SITES).
+GlobuSIM (351943909), **Teligen** (sc-domain:teligen.io, GA4 567591415, B2B; a site with `ga4: ''` gets Search Console only; trackingSync skips
+b2b sites); Search Console properties default to sc-domain:… (override with Script property SEO_SITES).
 Also `mkt_seoLanding` [site, host, page, channel, sessions, engaged, keyEvents] (GA4 landing pages, all channels), and weekly
 snapshots in one doc each: `mkt_seoAudit/latest` (auditSync, Mon ~6am: status, noindex, title/description length, H1, images
 without alt, words + URL Inspection verdict/coverage for each site's top 40 pages and up to 20 new pages) and `mkt_seoSpeed/latest`
@@ -187,6 +188,9 @@ weekly seo-suggestions run (`seo-agent.mjs ideas-digest` → `save-ideas`). Inpu
 volumes per site × language × countries, `keywordSync()` in AdsSync.gs, Mondays ~7am; seed topics in `KEYWORD_GROUPS`), Search
 Console gaps/questions, VNUMBER demand by country (mkt_vnEnroll) and existing blog posts. Written/Dismissed marks share
 `mkt_seoSuggestStatus` (idea keys start `idea:`). Hebrew text uses dir="auto".
+**Teligen (B2B)** in seo.js: SITES entry with `b2b: true`. passSite/passSt keep b2b sites out of "All sites" (CONSUMER list for charts);
+picking Teligen hides SEO sales and Paid vs organic (NOT_B2B) and shows "—" for GA4 cards while it has no GA4 rows. BRAND_RE includes teligen.
+The seo-suggestions skill has a Teligen house rule (B2B API audience, leads not purchases, no links to/from consumer brands).
 **Devices & funnel** tab (Business group, `devices()` in seo.js): GA4 by platform — Mobile / Desktop / Tablet web, iOS app, Android app
 (`segOf()`: GA4 platform iOS/Android = app, else deviceCategory) — from `mkt_seoDevice` [site, platform, device, os, source, ptype, sessions,
 users, newUsers, engaged, keyEvents, purchases (ecommercePurchases), revenue (purchaseRevenue)] and `mkt_seoFunnel` [site, platform, device,

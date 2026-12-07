@@ -31,7 +31,7 @@ const KEY_PATH = process.env.SEO_SA_KEY || join(homedir(), '.config/011/seo-sugg
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 const COLLS = { daily: 'mkt_seoDaily', pages: 'mkt_seoPages', queries: 'mkt_seoQueries', markets: 'mkt_seoMarkets', ga4: 'mkt_seoGa4', ai: 'mkt_seoAi', landing: 'mkt_seoLanding' };
 const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed' };
-const BRAND_RE = /v\s?numbers?|\b011\b|zero eleven|globu\s?sim/i;     // same as seo.js
+const BRAND_RE = /v\s?numbers?|\b011\b|zero eleven|globu\s?sim|teligen/i;     // same as seo.js
 const QUESTION_RE = /^(how|what|which|where|why|when|who|can|could|does|do|is|are|should|will|best|cheapest)\b|\?|\bvs\.?\b/i;
 const STAGING_RE = /(^|[.-])(sta|stg|staging|dev|test|qa)([.-]|$)/i;
 

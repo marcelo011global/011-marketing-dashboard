@@ -46,7 +46,10 @@ const COLLS = { daily: 'mkt_seoDaily', pages: 'mkt_seoPages', queries: 'mkt_seoQ
   bingDaily: 'mkt_seoBingDaily', bingQueries: 'mkt_seoBingQueries', bingPages: 'mkt_seoBingPages',
   device: 'mkt_seoDevice', funnel: 'mkt_seoFunnel' };   // Devices & funnel (GA4 platform × device × OS × channel; users per event)
 const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed', tracking: 'mkt_seoTracking' };
-const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }];
+// b2b sites (Teligen) stay out of "All sites": they show only when picked in the Site filter.
+const SITES = [{ k: 'VNumber', c: '#EE7805' }, { k: '011 Global', c: '#3A6EA5' }, { k: 'GlobuSIM', c: '#6B8E23' }, { k: 'Teligen', c: '#0E7C86', b2b: true }];
+const CONSUMER = SITES.filter(s => !s.b2b).map(s => s.k), isB2B = s => SITES.some(x => x.k === s && x.b2b);
+const NOT_B2B = new Set(['sales', 'paid']);   // views built on consumer orders / ad accounts: hidden for a b2b site
 const SCOLOR = Object.fromEntries(SITES.map(s => [s.k, s.c]));
 let VIEWS = [['overview', 'Overview'], ['pages', 'All pages'], ['blog', 'Blog'], ['landing', 'Landing pages'], ['queries', 'Queries'], ['markets', 'Markets'],
   ['new', 'New pages'], ['technical', 'Technical'], ['speed', 'Speed'], ['ai', 'AI search'], ['bing', 'Bing'], ['sales', 'SEO sales'], ['devices', 'Devices & funnel'], ['paid', 'Paid vs organic'], ['alerts', 'Alerts'], ['suggest', 'Suggestions'], ['ideas', 'Blog ideas']];
@@ -59,7 +62,7 @@ const BANDS = [['top', 'Top 3', 0, 3.5, 'var(--good)'], ['p1', 'Positions 4–10
 const posAt = p => ((Math.min(Math.max(p, 1), 20) - 1) / 19 * 100).toFixed(1) + '%';
 const posBar = (p, color) => isFinite(p) && p > 0 ? `<span class="posbar" aria-hidden="true"><span class="top3"></span><i style="left:${posAt(p)}${color ? ';border-color:' + color : ''}"></i></span>` : '';
 const FOCUS = new Set(['usa', 'can', 'bra', 'isr', 'gbr', 'nld', 'mex', 'arg', 'ury', 'col']);   // diaspora focus markets
-const BRAND_RE = /v\s?numbers?|\b011\b|zero eleven|globu\s?sim/i;
+const BRAND_RE = /v\s?numbers?|\b011\b|zero eleven|globu\s?sim|teligen/i;
 const QUESTION_RE = /^(how|what|which|where|why|when|who|can|could|does|do|is|are|should|will|best|cheapest)\b|\?|\bvs\.?\b/i;
 const STAGING_RE = /(^|[.-])(sta|stg|staging|dev|test|qa)([.-]|$)/i;
 const COUNTRY = { usa: 'United States', can: 'Canada', bra: 'Brazil', isr: 'Israel', gbr: 'United Kingdom', nld: 'Netherlands', mex: 'Mexico', arg: 'Argentina', ury: 'Uruguay', col: 'Colombia', esp: 'Spain', prt: 'Portugal', fra: 'France', deu: 'Germany', ita: 'Italy', ind: 'India', aus: 'Australia', chl: 'Chile', per: 'Peru', ven: 'Venezuela', zaf: 'South Africa', phl: 'Philippines', che: 'Switzerland', bel: 'Belgium', irl: 'Ireland', ecu: 'Ecuador', pry: 'Paraguay', bol: 'Bolivia', dom: 'Dominican Republic', pan: 'Panama', cri: 'Costa Rica', gtm: 'Guatemala', zzz: 'Unknown' };
@@ -255,7 +258,7 @@ function start(data, getPaid){
     `<div class="f"><span class="lbl">Period</span><div class="seg" role="group" id="preset">${PRESETS.map(([n, l]) => `<button type="button" data-preset="${n}">${l}</button>`).join('')}</div></div>
      <div class="f"><label for="from">From</label><select id="from">${keys.map(k => opt(k, monthName(k), k === st.from)).join('')}</select></div>
      <div class="f"><label for="to">To</label><select id="to">${keys.map(k => opt(k, monthName(k) + (k === today ? ' (so far)' : ''), k === st.to)).join('')}</select></div>
-     <div class="f"><span class="lbl">Site</span><div class="seg" role="group" id="site">${[['', 'All sites'], ...SITES.map(s => [s.k, s.k])].map(([v, l]) => `<button type="button" data-site="${esc(v)}" aria-pressed="${st.site === v}">${esc(l)}</button>`).join('')}</div></div>
+     <div class="f"><span class="lbl">Site</span><div class="seg" role="group" id="site">${[['', 'All sites'], ...SITES.map(s => [s.k, s.k])].map(([v, l]) => `<button type="button" data-site="${esc(v)}" aria-pressed="${st.site === v}"${isB2B(v) ? ' class="b2b" title="B2B: not included in All sites"' : ''}>${esc(l)}${isB2B(v) ? ' <small>B2B</small>' : ''}</button>`).join('')}</div></div>
      <div class="f" id="otype-f" hidden><span class="lbl">Pages</span><div class="seg" role="group" id="otype" title="Organic figures for these pages only (GA4 counted by landing page)">${[['', 'All pages'], ['Home', 'Home'], ['Blog', 'Blog'], ['Landing', 'Landing'], ['Site page', 'Other']].map(([v, l]) => `<button type="button" data-otype="${v}" aria-pressed="${st.otype === v}">${l}</button>`).join('')}</div></div>`;
   $('from').onchange = e => { st.from = e.target.value; if (st.from > st.to) { st.to = st.from; $('to').value = st.to; } render(); };
   $('to').onchange = e => { st.to = e.target.value; if (st.to < st.from) { st.from = st.to; $('from').value = st.from; } render(); };
@@ -277,12 +280,14 @@ function start(data, getPaid){
   function render(focusId){
     viewKpis = null;
     charts.splice(0).forEach(c => c.destroy());
+    if (isB2B(st.site) && NOT_B2B.has(view())) { location.hash = '#/overview'; return; }   // hashchange renders again
     const v = view();
+    $('views').querySelectorAll('a').forEach(a => { a.style.display = isB2B(st.site) && NOT_B2B.has(a.dataset.v) ? 'none' : ''; });
     $('views').querySelectorAll('a').forEach(a => { a.classList.toggle('active', a.dataset.v === v); a.toggleAttribute('aria-current', a.dataset.v === v); });
     $('preset').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', st.to === lastFull && st.from === presetFrom(+b.dataset.preset)));
     const inRange = keys.filter(k => k >= st.from && k <= st.to), n = inRange.length, i0 = keys.indexOf(st.from);
     const prevKeys = i0 - n >= 0 ? keys.slice(i0 - n, i0) : [];
-    const passSite = r => !st.site || r.site === st.site;
+    const passSite = r => st.site ? r.site === st.site : !isB2B(r.site);
     const rowsOf = (name, ks) => ks.flatMap(k => (data[name].months[k] || [])).filter(name === 'vnEnroll' ? () => !st.site || st.site === 'VNumber' : passSite);
     const C = {}, Pv = {};
     Object.keys(COLLS).forEach(name => { C[name] = rowsOf(name, inRange); Pv[name] = rowsOf(name, prevKeys); });
@@ -322,15 +327,17 @@ function start(data, getPaid){
       { l: 'Striking distance', v: N(qc.strike), d: delta(qc.strike, qp.strike) },
       { l: 'Question searches', v: N(qc.qq), d: delta(qc.qq, qp.qq) },
     ]);
+    const noGa4 = !!st.site && !C.ga4.length && !Pv.ga4.length;   // a site without GA4 yet (Teligen)
     const kpis = [
       { l: 'Clicks from Google', v: N(tc.clicks), d: delta(tc.clicks, tp.clicks), lead: true, spark: true },
       { l: 'Impressions', v: N(tc.impressions), d: delta(tc.impressions, tp.impressions) },
       { l: 'CTR', v: P(ctr(tc)), d: delta(ctr(tc), ctr(tp)) },
       { l: 'Avg position', v: POS(pos(tc)), d: deltaPos(pos(tc), pos(tp)) },
+      ...(noGa4 ? [{ l: 'GA4', v: '—', note: st.site + ': GA4 not connected yet (visits and leads appear once its tag is live)' }] : [
       { l: 'Organic sessions (GA4)', v: N(org(C.ga4)), d: delta(org(C.ga4), org(Pv.ga4)) },
       { l: 'Organic conversions', v: N(orgK(C.ga4)), d: delta(orgK(C.ga4), orgK(Pv.ga4)) },
       { l: 'Organic conv. rate', v: P(orgK(C.ga4) / org(C.ga4)), d: delta(orgK(C.ga4) / org(C.ga4), orgK(Pv.ga4) / org(Pv.ga4)) },
-      { l: 'AI assistant visits', v: N(sum(C.ai, 'sessions')), d: delta(sum(C.ai, 'sessions'), sum(Pv.ai, 'sessions')) },
+      { l: 'AI assistant visits', v: N(sum(C.ai, 'sessions')), d: delta(sum(C.ai, 'sessions'), sum(Pv.ai, 'sessions')) }]),
     ];
     // Lead card: clicks with a daily sparkline (Search Console, all sites in the selection).
     const dayClicks = new Map(); C.daily.forEach(r => dayClicks.set(r.day, (dayClicks.get(r.day) || 0) + (+r.clicks || 0)));
@@ -431,7 +438,7 @@ function start(data, getPaid){
     const conv = st.metric === 'conversions';
     const src = conv ? C.ga4.filter(r => r.channel === 'Organic Search') : C.daily, fld = conv ? 'keyEvents' : st.metric;
     const days = [...new Set(src.map(r => r.day))].sort();
-    const sites = st.site ? [st.site] : SITES.map(s => s.k);
+    const sites = st.site ? [st.site] : CONSUMER;
     const by = {}; src.forEach(r => { const k = r.site + '|' + r.day; by[k] = (by[k] || 0) + (+r[fld] || 0); });
     ctx.after = [lineChart('trend', days.map(d => dayLabel(d, inRange.length > 1)), sites.map(s => ({ label: s, data: days.map(d => by[s + '|' + d] || 0), borderColor: SCOLOR[s], backgroundColor: SCOLOR[s], hidden: !!st.hideSite[s] })), { legend: false })];
 
@@ -639,7 +646,7 @@ function start(data, getPaid){
   }
 
   // ── Shared for the views below ──
-  const passSt = r => !st.site || r.site === st.site;
+  const passSt = r => st.site ? r.site === st.site : !isB2B(r.site);
   const plabel = u => { try { const x = new URL(u); return (st.site ? '' : x.host.replace(/^www\./, '')) + x.pathname + x.search; } catch { return String(u); } };
   const pathOf = u => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + x.pathname; } catch { return String(u); } };
   const pcell = (u, site) => ({ l: 'Page', f: r => siteDot(site(r)) + plink(u(r), plabel(u(r))), t: r => u(r) });
@@ -758,7 +765,7 @@ function start(data, getPaid){
       return panel('Bing', 'Bing Webmaster Tools', '<p class="empty">No Bing data yet. Set Script property BING_API_KEY in the SEO Sync script and run bingSync() once; the daily sync keeps it current after that.</p>');
     const metric = st.metric === 'impressions' ? 'impressions' : 'clicks';
     const days = [...new Set(C.bingDaily.map(r => r.day))].sort();
-    const sites = st.site ? [st.site] : SITES.map(s => s.k);
+    const sites = st.site ? [st.site] : CONSUMER;
     const by = {}; C.bingDaily.forEach(r => { const k = r.site + '|' + r.day; by[k] = (by[k] || 0) + (+r[metric] || 0); });
     ctx.after = [lineChart('bingtrend', days.map(d => dayLabel(d, inRange.length > 1)), sites.map(s => ({ label: s, data: days.map(d => by[s + '|' + d] || 0), borderColor: SCOLOR[s], backgroundColor: SCOLOR[s] })))];
     // Totals from the daily series; position from the query report (the daily one has none).
@@ -897,7 +904,7 @@ function start(data, getPaid){
     const isPaid = ch => /^Paid|Cross-network|Display/.test(ch);
     const days = [...new Set(C.ga4.map(r => r.day))].sort(), series = [['Organic Search', '#1E7F4F', r => r.channel === 'Organic Search'], ['Paid Search', '#EE7805', r => r.channel === 'Paid Search'], ['Paid social & other paid', '#3A6EA5', r => isPaid(r.channel) && r.channel !== 'Paid Search']];
     ctx.after = [lineChart('paidtrend', days.map(d => dayLabel(d, inRange.length > 1)), series.map(([l, c, f]) => { const by = {}; C.ga4.filter(f).forEach(r => by[r.day] = (by[r.day] || 0) + (+r.sessions || 0)); return { label: l, data: days.map(d => by[d] || 0), borderColor: c, backgroundColor: c }; }))];
-    const sites = st.site ? [st.site] : SITES.map(s => s.k);
+    const sites = st.site ? [st.site] : CONSUMER;
     const g = (rows, s, f, m) => sum(rows.filter(r => r.site === s && f(r.channel)), m);
     const bySite = sites.map(s => {
       const spend = sum(pc.filter(r => r.site === s), 'usd'), pke = g(C.ga4, s, isPaid, 'keyEvents'), oke = g(C.ga4, s, ch => ch === 'Organic Search', 'keyEvents');
@@ -954,6 +961,7 @@ function start(data, getPaid){
     const D = C.device.filter(passF), DP = Pv.device.filter(passF), F = C.funnel.filter(passF);
     if (!C.device.length && !C.funnel.length) {
       setKpis([{ l: 'Sessions', v: '—', note: 'No device data yet' }]);
+      if (isB2B(st.site)) return panel('Devices & funnel', 'GA4 not connected', `<p class="empty">${esc(st.site)} has no GA4 data yet. Visits, leads and the funnel appear here once its GA4 tag is live and its property id is added to SeoSync.gs.</p>`);
       return panel('Devices & funnel', 'Not synced yet', `<p class="empty">No data for this period yet. It comes from GA4 through the nightly SEO sync (sync/SeoSync.gs → mkt_seoDevice and mkt_seoFunnel). After updating the script, run backfill() once to load past months.</p>`);
     }
     const M = ['sessions', 'users', 'newUsers', 'engaged', 'keyEvents', 'purchases', 'revenue'];

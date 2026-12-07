@@ -1,12 +1,12 @@
 ---
 name: seo-suggestions
-description: Weekly SEO / GEO / AEO suggestions for vnumber.com, 011global.com and globusim.com, written to the SEO dashboard's Suggestions tab. Use when asked to run, refresh or review the SEO suggestions, or on the Monday schedule.
+description: Weekly SEO / GEO / AEO suggestions for vnumber.com, 011global.com, globusim.com and teligen.io (B2B), written to the SEO dashboard's Suggestions tab. Use when asked to run, refresh or review the SEO suggestions, or on the Monday schedule.
 ---
 
 # SEO suggestions
 
 Produce a short, prioritised list of changes that will win more organic traffic and conversions for the three
-011 Global sites, from the same data the SEO dashboard (seo.html) shows, and save it so it appears in the
+011 Global consumer sites and **Teligen** (B2B, see House rules), from the same data the SEO dashboard (seo.html) shows, and save it so it appears in the
 dashboard's **Suggestions** tab. The in-house marketing team reads them and does the work, so each one is a clear
 decision with the evidence behind it, not an essay.
 
@@ -67,11 +67,19 @@ a page refresh), **Big** (a new page or a template change). Order the file High 
   **011 Global** (011global.com): calls, recharge and keeping/porting an Israeli number for **Israelis moving abroad**, plus the
   Brazil, Hispanic and new Philippines corridors (Filipinos in the US calling home). **GlobuSIM** (globusim.com): travel eSIMs.
   Never suggest that one brand target the other's audience (no aliyah/olim content on 011 Global; no "keep your Israeli number" on VNUMBER).
+- **Teligen** (teligen.io) is a separate **B2B** brand of 011Global: an aggregator of telco network APIs (CAMARA-style SIM swap, number
+  verification, location, device status, communication) through one gateway to 200+ operators. Audience: product, fraud/security and
+  engineering leads at banks, fintechs, retail, logistics and security companies; English. Success = **leads** (Contact Sales, the contact
+  form, Create Account), not purchases. Write for that reader: use-case pages (fraud prevention, account takeover, onboarding/KYC),
+  API documentation that Google can index, comparisons and clear definitions ("what is a SIM swap API"). Never link Teligen to or from the
+  consumer brands, and never put consumer topics on it. It is a small JavaScript site (few pages, GA4 not connected yet), so technical
+  fixes that make it readable come first: the HTML `<title>`/description still say "011Telecom", robots.txt and sitemap.xml return the
+  home page, no canonical or structured data. Teligen only appears in the dashboard when picked in the Site filter (not in "All sites").
 - Support is live and human in English, Hebrew, Spanish and Portuguese (offices in the US, Israel, Argentina, the Philippines): a fair claim for
   E-E-A-T and GEO copy. Do not invent other claims (prices, "not VoIP", SMS/bank-code support, porting guarantees): if copy needs one,
   write `[confirm: …]` in the suggestion.
 - Nothing is off-limits to suggest (prices, plans, legal copy, names included), but flag anything with business or legal risk in `why`.
-- Brand queries (VNumber, 011, GlobuSIM) are not opportunities; work on non-brand.
+- Brand queries (VNumber, 011, GlobuSIM, Teligen) are not opportunities; work on non-brand.
 - Numbers in `why` come from the digest or the live page only. No estimates presented as data; a forecast must say "estimate".
 - **Google AI features** (Google's AI optimisation guide, updated 2026-12-01). To appear in AI Overviews / AI Mode a page only needs to
   be indexed and eligible for a normal snippet. Do **not** suggest llms.txt, "chunking" pages for AI, rewriting copy for AI, AI-only
@@ -133,6 +141,7 @@ Rules for ideas:
 
 - `key` = `idea:<site>:<lang>:<slug of the main keyword>`; same topic next week → same key, so Written/Dismissed carries over.
 - Required: key, site, lang (en/es/pt/he), keyword, kind (New/Update), priority (High/Medium/Low), title (≤120), why. `url` is required for an Update.
+- Teligen ideas (site `Teligen`, lang `en`): B2B topics from its Search Console queries only (vnumberDemand does not apply): API use cases, "what is …" explainers and integration guides; at most 3 a week until its blog exists, and say in `notes` that it has no blog section yet.
 
 ## suggestions.json
 
@@ -160,6 +169,6 @@ Rules for ideas:
 
 - `key` is the stable identity: `<kind>:<url or query>` (kinds: title, meta, content, faq, schema, links, new-page, fix, speed, staging, local).
   Same problem next week → same key, so the team's Done/Dismissed status carries over.
-- `type` SEO | GEO | AEO · `impact` High | Medium | Low · `effort` Quick | Medium | Big · `site` VNumber | 011 Global | GlobuSIM.
+- `type` SEO | GEO | AEO · `impact` High | Medium | Low · `effort` Quick | Medium | Big · `site` VNumber | 011 Global | GlobuSIM | Teligen.
 - `title` ≤120 chars, starts with a verb. `target` = the query or page it is about. `url` = the page to change (or the closest page for a new one).
 - `why` = the evidence (numbers from the digest). `action` = what to do, one or two sentences. `detail` = the ready-to-paste text, if any.

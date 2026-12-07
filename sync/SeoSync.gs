@@ -56,6 +56,9 @@ var SEO = {
     { name: 'VNumber',    gsc: 'sc-domain:vnumber.com',   ga4: '463884649' },
     { name: '011 Global', gsc: 'sc-domain:011global.com', ga4: '254146485' },
     { name: 'GlobuSIM',   gsc: 'sc-domain:globusim.com',  ga4: '351943909' },
+    // Teligen (B2B telco API aggregator): kept out of the dashboard's "All sites". GA4 property created Dec 2026 (data starts
+    // when the tag goes live on teligen.io); a site with ga4 '' gets Search Console only.
+    { name: 'Teligen',    gsc: 'sc-domain:teligen.io',    ga4: '567591415', b2b: true },
   ],
   TOP: 700,   // pages / queries kept per site per month: the top TOP by clicks plus the top TOP by impressions
   AI_SOURCES: 'chatgpt|openai|perplexity|gemini|bard|copilot|claude|anthropic|deepseek|grok|meta\\.ai|you\\.com|phind|mistral',
@@ -142,8 +145,8 @@ function listAccess() {
   Logger.log('GA4: ' + ga.join(', '));
   SEO.SITES.forEach(function (s) {
     var okSc = sc.some(function (x) { return x.siteUrl === s.gsc; });
-    var okGa = ga.some(function (x) { return x.split(' ')[0] === String(s.ga4); });
-    Logger.log(s.name + ': Search Console ' + (okSc ? 'OK' : 'MISSING ' + s.gsc) + ' · GA4 ' + (okGa ? 'OK' : 'MISSING ' + s.ga4));
+    var okGa = s.ga4 && ga.some(function (x) { return x.split(' ')[0] === String(s.ga4); });
+    Logger.log(s.name + ': Search Console ' + (okSc ? 'OK' : 'MISSING ' + s.gsc) + ' · GA4 ' + (!s.ga4 ? 'not set yet' : okGa ? 'OK' : 'MISSING ' + s.ga4));
   });
 }
 
@@ -184,6 +187,7 @@ function syncMonth_(p) {
     Object.keys(dt).forEach(function (k) { dt[k][5] = round2_(dt[k][5]); out.dailyType.push(dt[k]); });
     perGroup_(gq(['country', 'page']), SEO.PER_COUNTRY).forEach(function (r) { out.pageCountry.push([s.name, r.keys[0], r.keys[1]].concat(row(r))); });
 
+    if (!s.ga4) return;   // no GA4 property yet (Teligen until its tag is live): Search Console only
     var metrics = [{ name: 'sessions' }, { name: 'engagedSessions' }, { name: 'keyEvents' }];
     ga4_(s.ga4, { dateRanges: [{ startDate: p.from, endDate: p.to }], dimensions: [{ name: 'date' }, { name: 'sessionDefaultChannelGroup' }], metrics: metrics, limit: 100000 })
       .forEach(function (r) { var d = r.d[0]; out.ga4.push([d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), s.name, r.d[1]].concat(r.m)); });
@@ -472,6 +476,7 @@ function trackingSync() {
     fsRows_('mkt_mr', p.key).forEach(function (r) { if (r.rep === WEB && ok(r.day)) at(r.day, '011 Global')[5] += +r.transactions || 0; });
   });
   SEO.SITES.forEach(function (s) {
+    if (!s.ga4 || s.b2b) return;   // web orders exist only for the consumer sites
     ga4_(s.ga4, {
       dateRanges: [{ startDate: from, endDate: 'yesterday' }],
       dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: 10000,
