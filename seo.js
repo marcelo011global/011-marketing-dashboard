@@ -239,7 +239,7 @@ function start(data, getPaid){
   const keys = [...new Set(Object.values(data).flatMap(d => Object.keys(d.months || {})))].sort();
   if (!keys.length) { $('app').innerHTML = '<p class="empty">No data yet.</p>'; return; }
   const today = new Date().toISOString().slice(0, 7);
-  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open', dsrc: '', dptype: '', fseg: '' };
+  const st = { from: keys[keys.length - 1], to: keys[keys.length - 1], site: '', ptype: '', brand: 'nonbrand', q: { pages: '', queries: '', blog: '' }, blang: '', open: {}, metric: 'clicks', strategy: 'mobile', lpOnly: 'yes', paid: null, paidErr: '', country: '', otype: '', hideSite: {}, band: '', sort: {}, stype: '', sstat: 'open', ilang: '', ikind: '', istat: 'open', dsrc: '', dptype: '', fseg: '', smetric: '' };
   if (st.to === today && keys.length > 1) st.from = st.to = keys[keys.length - 2];   // default: last full month
   const lastFull = st.to, iLast = keys.indexOf(lastFull);
   const presetFrom = n => keys[Math.max(0, iLast - n + 1)];
@@ -427,6 +427,17 @@ function start(data, getPaid){
         plugins: { legend: { display: o.legend !== false && sets.length > 1, position: 'top', align: 'start', labels: { boxWidth: 10, boxHeight: 10 } },
           tooltip: { backgroundColor: '#18181B', padding: 10, cornerRadius: 10, boxPadding: 4, usePointStyle: true, callbacks: { label: c => ' ' + c.dataset.label + ': ' + N(c.parsed.y) } } },
         scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 12 } }, y: { beginAtZero: true, ticks: { callback: v => N(v) } } } },
+    }));
+  };
+  const stackChart = (canvasId, labels, sets, pre = '') => () => {
+    const el = $(canvasId); if (!el) return;
+    charts.push(new Chart(el, {
+      type: 'bar', data: { labels, datasets: sets.map(s => ({ ...s, borderRadius: 2, maxBarThickness: 28 })) },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: sets.length > 1, position: 'top', align: 'start', labels: { boxWidth: 10, boxHeight: 10 } },
+          tooltip: { backgroundColor: '#18181B', padding: 10, cornerRadius: 10, boxPadding: 4, filter: c => c.parsed.y > 0,
+            callbacks: { label: c => ' ' + c.dataset.label + ': ' + pre + N(c.parsed.y), footer: it => 'Total: ' + pre + N(it.reduce((a, c) => a + c.parsed.y, 0)) } } },
+        scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 16 } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0, callback: v => pre + N(v) } } } },
     }));
   };
   const dayLabel = (ds, multi) => multi ? MN[+ds.slice(5, 7) - 1] + ' ' + +ds.slice(8) : String(+ds.slice(8));
@@ -737,11 +748,13 @@ function start(data, getPaid){
       { l: 'GA4 organic conversions', v: N(gaK), note: 'vnumber.com · tracking check' },
     ]);
     const sstats = '';
-    const days = [...new Set(all.map(r => r.day))].sort(), by = {};
-    all.forEach(r => { const k = srcOf(tagOf(r)) + '|' + r.day; by[k] = (by[k] || 0) + (+r.count || 0); });
-    const SRC = [['SEO', '#1E7F4F'], ['Google Ads', '#EE7805'], ['Meta', '#3A6EA5'], ['Other affiliate', '#8A6FB0'], ['No affiliate tag', '#A8A29E']];
-    ctx.after = [lineChart('salestrend', days.map(d => dayLabel(d, inRange.length > 1)),
-      SRC.filter(([k]) => days.some(d => by[k + '|' + d])).map(([k, c]) => ({ label: k, data: days.map(d => by[k + '|' + d] || 0), borderColor: c, backgroundColor: c })))];
+    // SEO only: sales (or enrollments) per day, stacked by seo-… tag.
+    const days = [...new Set(all.map(r => r.day))].sort(), byT = {}, money = st.smetric !== 'n';
+    seo.forEach(r => { const k = tagOf(r) + '|' + r.day; byT[k] = (byT[k] || 0) + (money ? (+r.amount || 0) + (+r.credit || 0) : (+r.count || 0)); });
+    const TAGC = ['#1E7F4F', '#4CAF7A', '#9BD3AE', '#0E7C86', '#5BB5BD', '#8A6FB0', '#C9A227', '#A8A29E'];
+    const tagsOrd = [...agg(seo, tagOf).values()].sort((a, b) => b.n - a.n).map(a => a.k);
+    ctx.after = [stackChart('salestrend', days.map(d => dayLabel(d, inRange.length > 1)),
+      tagsOrd.map((t, i) => ({ label: t, data: days.map(d => Math.round(byT[t + '|' + d] || 0)), backgroundColor: TAGC[i % TAGC.length] })), money ? '$' : '')];
     const cols = prev => [{ l: 'Enrollments', f: a => N(a.n) }, { l: 'Share', f: a => P(a.n / tN) }, { l: 'Initial sales', f: a => '$' + N(Math.round(a.sales)) },
       { l: 'Avg first sale', f: a => a.n ? '$' + (a.sales / a.n).toFixed(2) : '—' }, { l: 'Multi-month', f: a => P(a.multi / a.n) }, { l: 'Still active', f: a => P(a.active / a.n) },
       ...(hasPrev ? [{ l: 'vs prior', f: a => delta(a.n, prev.get(a.k)?.n || 0) }] : [])];
@@ -755,7 +768,7 @@ function start(data, getPaid){
       { l: 'Tag', f: a => esc(a.k), t: a => a.k }, { l: 'Page type', f: a => esc(a.kind) }, { l: 'Language', f: a => esc(a.lang || '—') }, ...cols(tp),
       { l: 'Blog clicks', f: a => a.clicks === null ? '—' : N(a.clicks) }, { l: 'Sales per 1,000 clicks', f: a => a.clicks ? (a.n / a.clicks * 1000).toFixed(1) : '—' },
     ], tagRows);
-    return sstats + `<section class="panel"><div class="ph"><h2>VNUMBER enrollments per day by source</h2><p class="note">Affiliate tag on each enrollment · Reports API</p></div><div class="chart"><canvas id="salestrend"></canvas></div></section>` + tagTbl + srcTbl;
+    return sstats + `<section class="panel"><div class="ph"><h2>SEO ${st.smetric === 'n' ? 'enrollments' : 'sales'} per day by tag</h2><div class="tools">${seg('smetric', [['', 'Sales ($)'], ['n', 'Enrollments']])}</div></div><p class="note" style="margin:-6px 0 8px">VNUMBER enrollments with a seo-… affiliate tag · initial charge + credit · Reports API</p><div class="chart"><canvas id="salestrend"></canvas></div></section>` + tagTbl + srcTbl;
   }
 
   // ── Bing (Bing Webmaster Tools) ──
