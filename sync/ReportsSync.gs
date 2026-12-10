@@ -27,7 +27,7 @@
  *   mkt_sims/{YYYY-MM}    SIM activations by day × plan × creator × shipping type × coupon
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'reports-api', syncedAt}.
  *
- * Entry points: backfill() (last 12 months + this month), dailySync() (this month and last),
+ * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), dailySync() (this month and last),
  * installDailyTrigger() (run once, ~4am), probe() (shape only, for checking the API).
  */
 
@@ -41,6 +41,8 @@ var REPORTS = {
 // ───────────────────────── Entry points ─────────────────────────
 function backfill() { requireScopes_(); monthsBack_(12).forEach(syncMonth_); }
 function dailySync() { requireScopes_(); monthsBack_(1).forEach(syncMonth_); }
+// The last 6 months + this month: to finish a backfill() that stopped partway (each month is saved as it goes).
+function backfillRecent() { requireScopes_(); monthsBack_(6).forEach(syncMonth_); }
 
 function installDailyTrigger() {
   requireScopes_();
@@ -209,10 +211,16 @@ function probe() {
 
 function fetch_(endpoint, params) {
   var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
-  var resp = UrlFetchApp.fetch(REPORTS.BASE + endpoint + '?' + q, {
-    headers: { 'X-Reports-ApiKey': REPORTS.KEY }, muteHttpExceptions: true,
-  });
-  var code = resp.getResponseCode();
+  // The API sometimes answers 502/503/504 on a big month: wait and try again, up to 3 tries.
+  for (var i = 0; ; i++) {
+    var resp = UrlFetchApp.fetch(REPORTS.BASE + endpoint + '?' + q, {
+      headers: { 'X-Reports-ApiKey': REPORTS.KEY }, muteHttpExceptions: true,
+    });
+    var code = resp.getResponseCode();
+    if (code < 500 || i >= 2) break;
+    Logger.log(endpoint + ' HTTP ' + code + ', retrying');
+    Utilities.sleep(15000 * (i + 1));
+  }
   if (code !== 200) throw new Error('HTTP ' + code + ': ' + resp.getContentText().slice(0, 300));
   return JSON.parse(resp.getContentText());
 }
