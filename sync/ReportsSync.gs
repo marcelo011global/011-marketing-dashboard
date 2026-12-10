@@ -27,7 +27,7 @@
  *   mkt_sims/{YYYY-MM}    SIM activations by day × plan × creator × shipping type × coupon
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'reports-api', syncedAt}.
  *
- * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), dailySync() (this month and last),
+ * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), retryEmptyMonths(), dailySync() (this month and last),
  * installDailyTrigger() (run once, ~4am), probe() (shape only, for checking the API).
  */
 
@@ -42,6 +42,19 @@ var REPORTS = {
 function backfill() { requireScopes_(); monthsBack_(12).forEach(syncMonth_); }
 function dailySync() { requireScopes_(); monthsBack_(1).forEach(syncMonth_); }
 // The last 6 months + this month: to finish a backfill() that stopped partway (each month is saved as it goes).
+// Re-syncs only the months whose stored VNUMBER enrollments are empty or missing (e.g. after the API answered empty).
+function retryEmptyMonths() {
+  requireScopes_();
+  var todo = monthsBack_(12).filter(function (p) {
+    var r = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/' + REPORTS.FIRESTORE + '/mkt_vnEnroll/' + p.key + '?mask.fieldPaths=rowCount',
+      { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (r.getResponseCode() === 404) return true;
+    var f = JSON.parse(r.getContentText()).fields || {};
+    return !(+((f.rowCount || {}).integerValue || 0) > 0);
+  });
+  Logger.log(todo.length ? 'Empty: ' + todo.map(function (p) { return p.key; }).join(', ') : 'No empty months');
+  todo.forEach(syncMonth_);
+}
 function backfillRecent() { requireScopes_(); monthsBack_(6).forEach(syncMonth_); }
 
 function installDailyTrigger() {
@@ -91,6 +104,12 @@ function syncMonth_(p) {
   }));
 
   var en = data_('vnumber-enrollments', { year: p.y, month: p.m });
+  // A closed month never has zero enrollments: an empty answer is the API failing quietly (seen on 2026-06).
+  // Try once more; if still empty, keep what is stored instead of overwriting it with nothing.
+  var closed = p.key !== monthsBack_(0)[0].key;
+  if (!en.length && closed) { Utilities.sleep(20000); en = data_('vnumber-enrollments', { year: p.y, month: p.m }); }
+  if (!en.length && closed) log.push('mkt_vnEnroll SKIPPED (API returned no enrollments; stored data kept, run retryEmptyMonths later)');
+  else {
   put('mkt_vnEnroll',
     ['day', 'didCountry', 'originCountry', 'package', 'creator', 'status', 'language', 'promo', 'term', 'affiliate',
      'count', 'amount', 'credit', 'closed', 'inMin', 'outMin', 'inSms', 'outSms'],
@@ -108,6 +127,8 @@ function syncMonth_(p) {
       return [day_(r.creationDate), r.status, term_(r), String(r.affiliateName).trim()];
     }, function (r) { return [1, +r.amount || 0, +r.credit || 0]; })
     .concat(cube_(en, function (r) { return [day_(r.creationDate), '', '', '__total']; }, function () { return [1, 0, 0]; })));
+
+  }
 
   var su = data_('subscribers', { fromDate: p.from, toDate: p.to });
   put('mkt_subs', ['day', 'plan', 'agent', 'creator', 'status', 'autoTopup', 'count', 'credit'],
