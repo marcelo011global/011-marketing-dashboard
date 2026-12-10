@@ -19,6 +19,7 @@
  * numbers, customer IDs or other personal fields are stored:
  *   mkt_sales/{YYYY-MM}   packages-profitability, same rows as the Sales page's xlsx
  *                         upload: [market, type, package, subscribers, minutes, charged, cost, didCost]
+ *   mkt_seoSales/{YYYY-MM} SEO-only copy of the above (seo-* rows + a '__total' enrollment count per day) for SEO-access users
  *   mkt_vnEnroll/{YYYY-MM} VNUMBER enrollments (incl. term = months interval, affiliate = affiliateName: Google Ads campaign or seo-* tag), counted by day × DID country × origin country ×
  *                         package × creator × status × language × promo code
  *   mkt_subs/{YYYY-MM}    new subscribers, counted by day × plan × agent × creator × status × auto top-up
@@ -97,6 +98,14 @@ function syncMonth_(p) {
       return [1, +r.amount || 0, +r.credit || 0, r.closerDate ? 1 : 0, +r.incomingMinutes || 0, +r.outgoingMinutes || 0,
               +r.incomingSms || 0, +r.outgoingSms || 0];
     }));
+
+  // SEO-only copy for people with SEO access but not VNUMBER (rules: mkt_seo* = SEO access).
+  // Only seo-* enrollments, plus one '__total' row per day with the enrollment count (no amounts) for the share.
+  put('mkt_seoSales', ['day', 'status', 'term', 'affiliate', 'count', 'amount', 'credit'],
+    cube_(en.filter(function (r) { return /^seo/i.test(String(r.affiliateName || '').trim()); }), function (r) {
+      return [day_(r.creationDate), r.status, term_(r), String(r.affiliateName).trim()];
+    }, function (r) { return [1, +r.amount || 0, +r.credit || 0]; })
+    .concat(cube_(en, function (r) { return [day_(r.creationDate), '', '', '__total']; }, function () { return [1, 0, 0]; })));
 
   var su = data_('subscribers', { fromDate: p.from, toDate: p.to });
   put('mkt_subs', ['day', 'plan', 'agent', 'creator', 'status', 'autoTopup', 'count', 'credit'],

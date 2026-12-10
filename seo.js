@@ -42,7 +42,8 @@ const ALLOWED = ['@011global.com','@011telecom.com'];
 const allowedEmail = e => ALLOWED.some(d => (e || '').toLowerCase().endsWith(d));
 
 const COLLS = { daily: 'mkt_seoDaily', pages: 'mkt_seoPages', queries: 'mkt_seoQueries', markets: 'mkt_seoMarkets', pageCountry: 'mkt_seoPageCountry', ga4: 'mkt_seoGa4', ai: 'mkt_seoAi', landing: 'mkt_seoLanding', dailyType: 'mkt_seoDailyType', ga4Type: 'mkt_seoGa4Type',
-  vnEnroll: 'mkt_vnEnroll',   // VNUMBER enrollments (Reports API sync); affiliate seo-* = sale from an SEO page
+  vnEnroll: 'mkt_vnEnroll',   // VNUMBER enrollments (Reports API sync); affiliate seo-* = sale from an SEO page — VNUMBER access only
+  seoSales: 'mkt_seoSales',   // SEO-only copy of it (seo-* rows + '__total' count per day) — for SEO users without VNUMBER access
   bingDaily: 'mkt_seoBingDaily', bingQueries: 'mkt_seoBingQueries', bingPages: 'mkt_seoBingPages',
   device: 'mkt_seoDevice', funnel: 'mkt_seoFunnel' };   // Devices & funnel (GA4 platform × device × OS × channel; users per event)
 const LATEST = { audit: 'mkt_seoAudit', speed: 'mkt_seoSpeed', tracking: 'mkt_seoTracking' };
@@ -109,7 +110,7 @@ async function loadLatest(coll){
 }
 async function loadAll(get, getLatest){
   const names = Object.keys(COLLS), lnames = Object.keys(LATEST);
-  const [got, lat] = await Promise.all([Promise.all(names.map(n => n === 'vnEnroll' ? get(COLLS[n]).catch(() => ({ months: {}, synced: null })) : get(COLLS[n]))), Promise.all(lnames.map(n => getLatest(LATEST[n]).catch(e => { console.warn(n, e); return { rows: [], synced: null }; })))]);
+  const [got, lat] = await Promise.all([Promise.all(names.map(n => n === 'vnEnroll' || n === 'seoSales' ? get(COLLS[n]).catch(() => ({ months: {}, synced: null })) : get(COLLS[n]))), Promise.all(lnames.map(n => getLatest(LATEST[n]).catch(e => { console.warn(n, e); return { rows: [], synced: null }; })))]);
   const out = Object.fromEntries(names.map((n, i) => [n, got[i]]));
   lnames.forEach((n, i) => out[n] = lat[i]);
   return out;
@@ -144,9 +145,12 @@ async function loadSuggest(){
 // Local-only preview (?preview on localhost): no sign-in; reads gitignored preview-data/<coll>.json.
 const LOCAL_PREVIEW = ['localhost','127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('preview');
 
-// "SEO sales" reads VNUMBER enrollments and "Paid vs organic" reads ad spend: shown only with that access.
+// "Paid vs organic" reads ad spend: shown only with Paid media access. "SEO sales" is for everyone with SEO
+// access: with VNUMBER access it reads all enrollments, otherwise the SEO-only copy (mkt_seoSales).
+let FULL_SALES = false;
 function limitViews(acc){
-  VIEWS = VIEWS.filter(([v]) => !(v === 'sales' && !can(acc, 'vnumber')) && !(v === 'paid' && !can(acc, 'paid')));
+  FULL_SALES = can(acc, 'vnumber');
+  VIEWS = VIEWS.filter(([v]) => !(v === 'paid' && !can(acc, 'paid')));
 }
 
 export async function initSeo(){
@@ -288,7 +292,7 @@ function start(data, getPaid){
     const inRange = keys.filter(k => k >= st.from && k <= st.to), n = inRange.length, i0 = keys.indexOf(st.from);
     const prevKeys = i0 - n >= 0 ? keys.slice(i0 - n, i0) : [];
     const passSite = r => st.site ? r.site === st.site : !isB2B(r.site);
-    const rowsOf = (name, ks) => ks.flatMap(k => (data[name].months[k] || [])).filter(name === 'vnEnroll' ? () => !st.site || st.site === 'VNumber' : passSite);
+    const rowsOf = (name, ks) => ks.flatMap(k => (data[name].months[k] || [])).filter(name === 'vnEnroll' || name === 'seoSales' ? () => !st.site || st.site === 'VNumber' : passSite);
     const C = {}, Pv = {};
     Object.keys(COLLS).forEach(name => { C[name] = rowsOf(name, inRange); Pv[name] = rowsOf(name, prevKeys); });
     // Overview "Pages" filter: swap in the per-page-type series so the KPIs, chart and site table all follow it.
@@ -710,7 +714,12 @@ function start(data, getPaid){
   function sales(ctx){
     const { C, Pv, hasPrev, inRange } = ctx;
     if (st.site && st.site !== 'VNumber') return panel('SEO sales', 'VNUMBER only', '<p class="empty">Sales tags come from the VNUMBER enrollment report. Choose All sites or VNumber.</p>');
-    if (!C.vnEnroll.some(r => r.affiliate !== undefined)) return panel('SEO sales', 'VNUMBER enrollments by affiliate tag', '<p class="empty">No affiliate data yet. Paste the updated ReportsSync.gs into the Reports Sync script and run backfill() once.</p>');
+    // Full = all VNUMBER enrollments; otherwise the SEO-only copy, whose '__total' rows carry just the daily count.
+    const full = FULL_SALES && C.vnEnroll.some(r => r.affiliate !== undefined);
+    const isTot = r => r.affiliate === '__total';
+    if (!full && !C.seoSales.length) return panel('SEO sales', 'VNUMBER enrollments by affiliate tag', FULL_SALES
+      ? '<p class="empty">No affiliate data yet. Paste the updated ReportsSync.gs into the Reports Sync script and run backfill() once.</p>'
+      : '<p class="empty">No SEO sales data yet. It appears after the next Reports sync.</p>');
     const tagOf = r => String(r.affiliate || '').trim();
     const srcOf = a => !a ? 'No affiliate tag' : /^gads/i.test(a) ? 'Google Ads' : /^(fb|meta|ig)\b|meta|facebook/i.test(a) ? 'Meta' : /^seo/i.test(a) ? 'SEO' : 'Other affiliate';
     const isSeo = r => /^seo/i.test(tagOf(r));
@@ -732,7 +741,7 @@ function start(data, getPaid){
       });
       return m;
     };
-    const all = C.vnEnroll, seo = all.filter(isSeo), seoP = Pv.vnEnroll.filter(isSeo);
+    const all = full ? C.vnEnroll : C.seoSales.filter(isTot), seo = (full ? C.vnEnroll : C.seoSales).filter(isSeo), seoP = (full ? Pv.vnEnroll : Pv.seoSales).filter(isSeo);
     const tN = sum(all, 'count'), sN = sum(seo, 'count'), sP = sum(seoP, 'count');
     const sS = sum(seo, 'amount') + sum(seo, 'credit'), sSP = sum(seoP, 'amount') + sum(seoP, 'credit');
     const gaK = sum(C.ga4.filter(r => r.site === 'VNumber' && r.channel === 'Organic Search'), 'keyEvents');
@@ -759,7 +768,7 @@ function start(data, getPaid){
       { l: 'Avg first sale', f: a => a.n ? '$' + (a.sales / a.n).toFixed(2) : '—' }, { l: 'Multi-month', f: a => P(a.multi / a.n) }, { l: 'Still active', f: a => P(a.active / a.n) },
       ...(hasPrev ? [{ l: 'vs prior', f: a => delta(a.n, prev.get(a.k)?.n || 0) }] : [])];
     const ms = agg(all, r => srcOf(tagOf(r))), mp = agg(Pv.vnEnroll, r => srcOf(tagOf(r)));
-    const srcTbl = table('salessrc', 'VNUMBER enrollments by source', 'From the affiliate tag: GAds-… = Google Ads campaign, seo-… = SEO page, blank = no tag (direct, untagged organic, app…)', [
+    const srcTbl = !full ? '' : table('salessrc', 'VNUMBER enrollments by source', 'From the affiliate tag: GAds-… = Google Ads campaign, seo-… = SEO page, blank = no tag (direct, untagged organic, app…)', [
       { l: 'Source', f: a => esc(a.k) + (a.k === 'SEO' ? ' <span class="pill p-new">SEO</span>' : ''), t: a => a.k }, ...cols(mp)], [...ms.values()].sort((a, b) => b.n - a.n));
     const ts = agg(seo, tagOf), tp = agg(seoP, tagOf);
     const tagRows = [...ts.values()].map(a => ({ ...a, ...parse(a.k) }))

@@ -141,6 +141,8 @@ REPORTS_API_KEY, manifest `sync/appsscript.reports.json`) pulls the internal Rep
 (hub.011global.com/api/externalreports) nightly at ~4am and writes AGGREGATED monthly docs — no names,
 phone numbers or customer IDs: `mkt_sales` (same format as the Sales xlsx upload, plus didCost),
 `mkt_vnEnroll`, `mkt_subs`, `mkt_mr`, `mkt_sims`; each doc {month, cols, rows, rowCount, source, syncedAt}.
+Also `mkt_seoSales` (SEO-only copy of mkt_vnEnroll: seo-* rows + one '__total' count row per day, no other amounts) so the
+SEO "SEO sales" tab works for people with SEO access but not VNUMBER (read via the mkt_seo* rule); with VNUMBER access it reads mkt_vnEnroll and also shows the by-source table.
 Pages `enrollments.html`, `subscribers.html`, `recharge.html`, `sims.html` share `reports.js`
 (config: coll, dims, measures, kpis). Local preview: `?preview` on localhost reads gitignored
 `preview-data/<coll>.json` (synthetic only).
