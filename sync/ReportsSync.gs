@@ -28,7 +28,7 @@
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'reports-api', syncedAt}.
  *
  * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), retryEmptyMonths(), dailySync() (this month and last),
- * installDailyTrigger() (run once: ~4am + ~9am safety net), probe() (shape only, for checking the API).
+ * installDailyTrigger() (run once: ~4am only; also removes the old 9am trigger), probe() (shape only, for checking the API).
  */
 
 var REPORTS = {
@@ -62,11 +62,9 @@ function installDailyTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'dailySync') ScriptApp.deleteTrigger(t);
   });
-  // ~4am run, plus a ~9am safety-net run: if Apps Script has a passing server error at 4am
-  // ("We're sorry, a server error occurred"), the dashboards are only a few hours behind, not a day.
-  // Re-running is harmless: each run rewrites this month and last.
+  // One ~4am run only. A later run (we had ~9am) pulls in the morning's partial day, which
+  // skews the month-end projections. Running this again removes any older triggers (e.g. the 9am one).
   ScriptApp.newTrigger('dailySync').timeBased().everyDays(1).atHour(4).create();
-  ScriptApp.newTrigger('dailySync').timeBased().everyDays(1).atHour(9).create();
 }
 
 function requireScopes_() { ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL); }
