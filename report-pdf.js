@@ -24,6 +24,7 @@
     // Filters that differ from the default go into the file name, so differently filtered reports don't collide.
     const tag = [];
     const vn = document.querySelector('#vn button[aria-pressed="true"]'); if (vn && vn.dataset.v) tag.push(vn.textContent);
+    const sta = document.querySelector('#status button[aria-pressed="true"]'); if (sta && sta.dataset.v) tag.push(sta.textContent);
     const ty = document.getElementById('type'); if (ty && ty.value) tag.push(ty.value);
     const chips = [...document.querySelectorAll('#markets .chip')], on = chips.filter(c => c.getAttribute('aria-pressed') === 'true');
     if (chips.length && on.length < chips.length) tag.push(on.map(c => c.dataset.m).join('-'));

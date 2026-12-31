@@ -74,6 +74,7 @@ try{var h=JSON.parse(localStorage.getItem('mkt_navHide')||'null');if(h){if(h.len
     <div class="f"><label for="cmp">Compare to</label><select id="cmp"></select></div>
     <div class="f"><span class="lbl">Line</span><div class="seg" id="vn" role="group" aria-label="Product line"><button type="button" data-v="">All</button><button type="button" data-v="rest">011 Global</button><button type="button" data-v="vn">VNUMBER</button></div></div>
     <div class="f"><label for="type">Type</label><select id="type"><option value="">All</option><option>Monthly</option><option>Prepaid</option></select></div>
+    <div class="f"><span class="lbl">Status</span><div class="seg" id="status" role="group" aria-label="Subscriber status"><button type="button" data-v="">All</button><button type="button" data-v="act">Active</button><button type="button" data-v="sleep">Sleeping</button></div></div>
     <div class="f"><span class="lbl">Charts</span><div class="seg" id="range" role="group" aria-label="Time range"><button type="button" data-r="12">12 mo</button><button type="button" data-r="24">24 mo</button><button type="button" data-r="999">All</button></div></div>
   </div>
 
@@ -174,13 +175,13 @@ try{var h=JSON.parse(localStorage.getItem('mkt_navHide')||'null');if(h){if(h.len
     <div class="tbl mtbl"><table class="monthly" id="t-month"></table></div>
   </section>
 
-  <footer>Sources: subscribers, revenue, cost and minutes come from the package report (calling packages only, no SIM activations or mobile recharge); new subscribers from the subscribers report, the same count as the Enrollments tab; marketing spend from the Google Ads and Meta syncs (USD), shown for months the ad data fully covers. The API syncs run nightly. VNUMBER = packages with Vnumber in the name. Its new subscribers can differ slightly from the VNUMBER tab, which counts the VNUMBER enrollments report. Churned = last month's subscribers + new − this month's, from the second month of new-subscriber data, and not by type, because people switch between monthly and prepaid. CPA = marketing spend ÷ all new subscribers, including those who did not come from an ad. Payback = CPA ÷ gross profit per subscriber per month. Growth compares revenue or subscribers with the earlier month; the chart leaves out months when VNUMBER had under 1,000 subscribers to compare with, and the plans table leaves out plans that had under $100 in the earlier month. Active and sleeping count every subscriber by their own status on the last nightly count of the month, from the subscribers report; months before that count started have none. Suspended and not-active accounts are left out. Their total can differ from Subscribers, which comes from the package report. The Sales page's Sleeping is narrower: packages nobody used. New subscribers are not split by market because that report has the package only, and packages are sold in several markets. A dash means the source has no figure: some months have no cost or minutes in the package report. The current month is month to date.</footer>
+  <footer>Sources: subscribers, revenue, cost and minutes come from the package report (calling packages only, no SIM activations or mobile recharge); new subscribers from the subscribers report, the same count as the Enrollments tab; marketing spend from the Google Ads and Meta syncs (USD), shown for months the ad data fully covers. The API syncs run nightly. VNUMBER = packages with Vnumber in the name. Its new subscribers can differ slightly from the VNUMBER tab, which counts the VNUMBER enrollments report. Churned = last month's subscribers + new − this month's, from the second month of new-subscriber data, and not by type, because people switch between monthly and prepaid. CPA = marketing spend ÷ all new subscribers, including those who did not come from an ad. Payback = CPA ÷ gross profit per subscriber per month. Growth compares revenue or subscribers with the earlier month; the chart leaves out months when VNUMBER had under 1,000 subscribers to compare with, and the plans table leaves out plans that had under $100 in the earlier month. Active and sleeping count every subscriber by their own status on the last nightly count of the month, from the subscribers report; months before that count started have none. Suspended and not-active accounts are left out. With the Status filter, revenue is an estimate, because the package report has it per plan only: a monthly plan's revenue is shared by head count (revenue per subscriber stays at the plan price however many are sleeping, so sleeping subscribers are still charged), and a prepaid plan's goes to its active subscribers (plans where everyone is sleeping bring in almost nothing). Cost, churn, new subscribers and ad spend are not split by status. Active and sleeping totals can differ from Subscribers, which comes from the package report. The Sales page's Sleeping is narrower: packages nobody used. New subscribers are not split by market because that report has the package only, and packages are sold in several markets. A dash means the source has no figure: some months have no cost or minutes in the package report. The current month is month to date.</footer>
 </div>
 
 <div id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="report-pdf.js"></script>
+<script src="report-pdf.js?v=202612311300"></script>
 <script>
 window.startSubscribers=function(V){
 const $=s=>document.querySelector(s);
@@ -224,29 +225,37 @@ const blank=()=>({subs:0,min:0,rev:0,cost:0,act:0,sleep:0,newSubs:0});
 const add=(o,r)=>{o.subs+=r[3];o.min+=r[4];o.rev+=r[5];o.cost+=r[6]};
 const cache={};
 // One record per month for a product line, with the groups the tables and stacked charts need.
-function build(line,ty=''){
-  const id=line+'|'+ty;if(cache[id])return cache[id];
+// status 'act' | 'sleep': only months with a status count. The package report has revenue per plan, not per subscriber, so revenue is
+// estimated: a monthly plan's revenue is shared by head count (its revenue per subscriber stays at the plan price however many sleep, so
+// sleepers are charged too); a prepaid plan's goes to its active subscribers (plans where everybody sleeps bring in about nothing).
+function build(line,ty='',status=''){
+  const id=line+'|'+ty+'|'+status;if(cache[id])return cache[id];
   const X={},inL=LINES[line];
   for(const k of keys){
     const t=blank(),g={line:{},ty:{},mk:{},pk:{}};let all=0,allS=0;
     const into=(d,id)=>g[d][id]||(g[d][id]=blank());
-    for(const r of SALES[k]){if(ty&&r[1]!==ty)continue;all+=r[5];allS+=r[3];if(!inL(r[2]))continue;
+    const stat=STATUS[k]?.length?STATUS[k]:null,cnt={};
+    if(status&&stat)for(const[plan,s,n]of stat){const c=cnt[plan]||(cnt[plan]={Active:0,Sleeping:0});if(s in c)c[s]+=n}
+    const part=r=>{const c=cnt[r[2]],z=!c||!(c.Active+c.Sleeping)?0:r[1]==='Prepaid'?(c.Active?0:1):c.Sleeping/(c.Active+c.Sleeping);return status==='sleep'?z:1-z};
+    for(const r0 of status&&!stat?[]:SALES[k]){const r=status?[r0[0],r0[1],r0[2],0,0,r0[5]*part(r0),0]:r0;if(ty&&r[1]!==ty)continue;all+=r[5];allS+=r[3];if(!inL(r[2]))continue;
       add(t,r);add(into('line',isVn(r[2])?'vn':'rest'),r);add(into('ty',r[1]),r);add(into('mk',r[0]),r);
       const p=into('pk',r[2]);add(p,r);(p.mk||(p.mk=new Set())).add(r[0]);p.ty=r[1]}
-    const news=SUBS[k]?.length?SUBS[k]:null;
+    const news=!status&&SUBS[k]?.length?SUBS[k]:null;
     news?.forEach(r=>{const plan=String(r.plan||'').trim();if(!inL(plan))return;const n=+r.count||0,i=pkgInfo.get(plan);if(ty&&i?.ty!==ty)return;
       t.newSubs+=n;into('ty',i?i.ty:'Other').newSubs+=n;
       const p=into('pk',plan);p.newSubs+=n;if(!p.mk){p.mk=new Set();p.ty=i?.ty||''}});
     // Active / sleeping: each subscriber's own status, counted nightly over the whole base ([plan, status, count]).
     // Only months with that count have it; it has no market.
-    const stat=STATUS[k]?.length?STATUS[k]:null;
-    stat?.forEach(([plan,s,n])=>{const f=s==='Active'?'act':s==='Sleeping'?'sleep':null,i=pkgInfo.get(plan);if(!f||!inL(plan)||(ty&&i?.ty!==ty))return;
-      t[f]+=n;into('ty',i?i.ty:'Other')[f]+=n;const p=into('pk',plan);p[f]+=n;if(!p.mk){p.mk=new Set();p.ty=i?.ty||''}});
+    stat?.forEach(([plan,s,n])=>{const f=s==='Active'?'act':s==='Sleeping'?'sleep':null,i=pkgInfo.get(plan);if(!f||(ty&&i?.ty!==ty))return;
+      const own=f===status?n:0;allS+=own;if(!inL(plan))return;   // with a status filter, "subscribers" are the ones in that status
+      const tyO=into('ty',i?i.ty:'Other'),p=into('pk',plan);t[f]+=n;tyO[f]+=n;p[f]+=n;
+      if(own){t.subs+=own;tyO.subs+=own;p.subs+=own;into('line',isVn(plan)?'vn':'rest').subs+=own}if(!p.mk){p.mk=new Set();p.ty=i?.ty||''}});
     const p=X[prevKey(k)],h=has[k];
-    const x={k,g,rev:t.rev,subs:t.subs,newSubs:news?t.newSubs:null,spend:ty?null:spendOf(k,line),stat:!!stat,sleep:stat?t.sleep:null,awake:stat?t.act:null,
-      gp:h.cost?t.rev-t.cost:null,share:all?t.rev/all:null,shareS:allS?t.subs/allS:null,
+    const na=status&&!stat;
+    const x={k,g,rev:na?null:t.rev,subs:na?null:t.subs,newSubs:news?t.newSubs:null,spend:ty||status?null:spendOf(k,line),stat:!!stat,sleep:stat?t.sleep:null,awake:stat?t.act:null,
+      gp:h.cost&&!status?t.rev-t.cost:null,share:all?t.rev/all:null,shareS:allS?t.subs/allS:null,
       vnShare:all?(g.line.vn?.rev||0)/all:null,vnShareS:allS?(g.line.vn?.subs||0)/allS:null};
-    x.net=p?x.subs-p.subs:null;
+    x.net=p&&ok(x.subs)&&ok(p.subs)?x.subs-p.subs:null;
     // Not by type: people who switch between monthly and prepaid would count as churned from one and hide churn in the other.
     x.churn=!ty&&p&&news&&k>firstNew?p.subs+x.newSubs-x.subs:null;
     X[k]=ratios(x,p);
@@ -254,14 +263,14 @@ function build(line,ty=''){
   return cache[id]=X;
 }
 function ratios(x,p){
-  x.gm=ok(x.gp)&&x.rev?x.gp/x.rev:null;x.arpu=x.subs?x.rev/x.subs:null;x.gpSub=ok(x.gp)&&x.subs?x.gp/x.subs:null;
+  x.gm=ok(x.gp)&&x.rev?x.gp/x.rev:null;x.arpu=x.subs&&ok(x.rev)?x.rev/x.subs:null;x.gpSub=ok(x.gp)&&x.subs?x.gp/x.subs:null;
   x.churnPct=ok(x.churn)&&p?.subs?x.churn/p.subs:null;x.sleepPct=ok(x.sleep)&&x.sleep+x.awake?x.sleep/(x.sleep+x.awake):null;
   x.cpa=ok(x.spend)&&x.newSubs?x.spend/x.newSubs:null;x.payback=ok(x.cpa)&&x.gpSub>0?x.cpa/x.gpSub:null;
   return x;
 }
 
 // ── State and filters ──
-const st={month:keys.at(-1),cmp:keys.length>1?keys.at(-2):null,range:12,line:'',ty:'',allPk:false,grow:1,sort:'rev',dir:-1,plan:null};
+const st={month:keys.at(-1),cmp:keys.length>1?keys.at(-2):null,range:12,line:'',ty:'',status:'',allPk:false,grow:1,sort:'rev',dir:-1,plan:null};
 try{const r=+localStorage.getItem('subs-range');if([12,24,999].includes(r))st.range=r}catch(e){}
 let X=build(st.line);
 const msel=$('#month'),csel=$('#cmp');
@@ -275,8 +284,9 @@ seg('#range',st.range,v=>{st.range=+v;try{localStorage.setItem('subs-range',v)}c
 seg('#vn',st.line,v=>{st.line=v;
   // VNUMBER has no prepaid plans.
   const pre=[...$('#type').options].find(o=>o.value==='Prepaid');pre.disabled=v==='vn';if(v==='vn'&&st.ty==='Prepaid'){st.ty='';$('#type').value=''}
-  X=build(v,st.ty);render()});
-$('#type').value='';$('#type').onchange=e=>{st.ty=e.target.value;X=build(st.line,st.ty);render()};
+  X=build(v,st.ty,st.status);render()});
+seg('#status','',v=>{st.status=v;X=build(st.line,st.ty,v);if(v){st.sort='rev';st.dir=-1}render()});
+$('#type').value='';$('#type').onchange=e=>{st.ty=e.target.value;X=build(st.line,st.ty,st.status);render()};
 seg('#gmode',st.grow,v=>{st.grow=+v;renderCharts()});
 $('#pd-x').onclick=()=>{st.plan=null;renderPkgs()};
 $('#pkgmore').onclick=()=>{st.allPk=!st.allPk;renderPkgs()};
@@ -301,12 +311,13 @@ function projOf(x,L=X){
 const full=(L,k)=>L[k]?(PJ&&k===PJ.k?projOf(L[k],L):L[k]):null;
 const growth=(a,b)=>ok(a)&&ok(b)&&b>0?a/b-1:null;
 const gcell=v=>!ok(v)?'<span class="flat">–</span>':`<span class="${Math.abs(v)<.0005?'flat':v>0?'up':'down'}">${v>0?'+':v<0?'−':''}${(Math.abs(v)*100).toFixed(1)}%</span>`;
+const SN=()=>({act:'active',sleep:'sleeping'}[st.status]||'');
 function renderSplit(){
   const k=st.month,on=PJ&&k===PJ.k;
-  $('#n-split').textContent=ml(k)+(on?' so far · growth uses the projected month end':'');
+  $('#n-split').textContent=ml(k)+(on?' so far · growth uses the projected month end':'')+(st.status?` · ${SN()} subscribers only, revenue is an estimate`:'');
   const tot=build('')[k];
-  const row=(n,l,ty,c)=>{const L=build(l,ty),x=L[k],y=full(L,k),m=full(L,prevKey(k)),a=full(L,yoy(k));
-    return`<td class="name${ty?' in':''}">${c?`<i class="mk" style="background:var(${c})"></i>`:''}${n}</td><td>${fn(x.subs)}</td><td>${gcell(growth(y.subs,m?.subs))}</td><td>${gcell(growth(y.subs,a?.subs))}</td><td>${fn(x.awake)}</td><td>${fn(x.sleep)}${ok(x.sleepPct)?` <span class="flat">${fp(x.sleepPct)}</span>`:''}</td><td>${fn(x.newSubs)}</td><td>${fn(x.churn)}${ok(x.churnPct)?` <span class="flat">${fp(x.churnPct)}</span>`:''}</td><td>${fm(x.rev)}</td><td>${gcell(growth(y.rev,m?.rev))}</td><td>${gcell(growth(y.rev,a?.rev))}</td><td>${fp(tot.rev?x.rev/tot.rev:null)}</td><td>${f2(x.arpu)}</td>`};
+  const row=(n,l,ty,c)=>{const L=build(l,ty,st.status),x=L[k],y=full(L,k),m=full(L,prevKey(k)),a=full(L,yoy(k));
+    return`<td class="name${ty?' in':''}">${c?`<i class="mk" style="background:var(${c})"></i>`:''}${n}</td><td>${fn(x.subs)}</td><td>${gcell(growth(y.subs,m?.subs))}</td><td>${gcell(growth(y.subs,a?.subs))}</td><td>${fn(x.awake)}</td><td>${fn(x.sleep)}${ok(x.sleepPct)?` <span class="flat">${fp(x.sleepPct)}</span>`:''}</td><td>${fn(x.newSubs)}</td><td>${fn(x.churn)}${ok(x.churnPct)?` <span class="flat">${fp(x.churnPct)}</span>`:''}</td><td>${fm(x.rev)}</td><td>${gcell(growth(y.rev,m?.rev))}</td><td>${gcell(growth(y.rev,a?.rev))}</td><td>${fp(tot.rev&&ok(x.rev)?x.rev/tot.rev:null)}</td><td>${f2(x.arpu)}</td>`};
   // 011 Global splits into monthly and prepaid; VNUMBER is monthly only, and Total has no sub-rows (under VNUMBER they read as VNUMBER's).
   const sub=t=>build('rest',t)[k].subs||build('rest',t)[k].rev?`<tr>${row(t,'rest',t)}</tr>`:'';
   $('#t-split').innerHTML=`<thead><tr><th>Line</th><th>Subscribers</th><th>vs month</th><th>vs year</th><th>Active</th><th>Sleeping</th><th>New</th><th>Churned</th><th>Revenue</th><th>vs month</th><th>vs year</th><th>Share</th><th>Rev./sub</th></tr></thead><tbody><tr class="g">${row('011 Global','rest','','--slate')}</tr>${sub('Monthly')}${sub('Prepaid')}<tr class="g">${row('VNUMBER <span class="flat">monthly only</span>','vn','','--brand')}</tr></tbody><tfoot><tr class="g">${row('Total','','')}</tr></tfoot>`;
@@ -326,24 +337,25 @@ function renderKpis(){
     const pl=on&&pj&&ok(y[f])?`<span class="pj"><span class="pjl">Projected ${mls(st.month)}</span><b>${pt?pt(y):fmt(y[f])}</b><span class="delta">${dlt(y[f],p[f],dir,kind)}</span></span>`:'';
     return`<div class="kpi"><span class="lbl">${label}</span><span class="v">${fmt(x[f])}</span><span class="delta">${dlt(x[f],p[f],dir,kind)}</span>${pl}${hint?`<span class="hint">${hint}</span>`:''}</div>`};
   const noStat='not counted this month'+(firstStat?`, starts ${ml(firstStat)}`:'');
-  const noCost=has[st.month].cost?'':'no cost in the package report this month';
-  $('#sub').textContent=`${ml(st.month)}${st.cmp?' compared with '+ml(st.cmp):''} · ${{'':'all calling packages, VNUMBER included',rest:'011 Global packages only',vn:'VNUMBER packages only'}[st.line]}${st.ty?', '+st.ty.toLowerCase()+' only':''}${on?` · ${ml(st.month)} is month to date (${PJ.days} of ${PJ.dim} days); projections assume the same daily pace`:''}`;
+  const est=st.status==='sleep'?'estimate: monthly plans by head count, prepaid ≈ $0':st.status?'estimate: monthly plans by head count, all prepaid':'',grp=[SN(),st.ty.toLowerCase()].filter(Boolean).join(' ');
+  const noCost=st.status?'cost is not split by status':has[st.month].cost?'':'no cost in the package report this month';
+  $('#sub').textContent=`${ml(st.month)}${st.cmp?' compared with '+ml(st.cmp):''} · ${{'':'all calling packages, VNUMBER included',rest:'011 Global packages only',vn:'VNUMBER packages only'}[st.line]}${st.ty?', '+st.ty.toLowerCase()+' only':''}${st.status?`, ${SN()} subscribers only${x.stat?'':` (${noStat})`}`:''}${on?` · ${ml(st.month)} is month to date (${PJ.days} of ${PJ.dim} days); projections assume the same daily pace`:''}`;
   $('#k-sales').innerHTML=[
-    tile('Revenue','rev',fm,{pj:true}),
+    tile('Revenue','rev',fm,{pj:true,hint:est}),
     tile('Gross profit','gp',fm,{pj:true,hint:noCost||'revenue − package cost'}),
     tile('Gross margin','gm',fp,{kind:'pts',hint:noCost}),
     tile('Revenue per subscriber','arpu',f2,{pj:true}),
-    st.line?tile(st.ty?`Share of ${st.ty.toLowerCase()} sales`:'Share of company sales','share',fp,{kind:'pts',hint:`${fp(x.shareS)} of subscribers`}):tile(st.ty?`VNUMBER share of ${st.ty.toLowerCase()} sales`:'VNUMBER share of sales','vnShare',fp,{dir:0,kind:'pts',hint:`${fp(x.vnShareS)} of subscribers`}),
+    st.line?tile(grp?`Share of ${grp} sales`:'Share of company sales','share',fp,{kind:'pts',hint:`${fp(x.shareS)} of subscribers`}):tile(grp?`VNUMBER share of ${grp} sales`:'VNUMBER share of sales','vnShare',fp,{dir:0,kind:'pts',hint:`${fp(x.vnShareS)} of subscribers`}),
   ].join('').replace('<div class="kpi">','<div class="kpi lead">');
   $('#k-cust').innerHTML=[
-    tile('Subscribers','subs',fn,{pj:!st.ty,hint:'from the package report'}),
+    tile(st.status?`Selected: ${SN()}`:'Subscribers','subs',fn,{pj:!st.ty&&!st.status,hint:st.status?'nightly status count':'from the package report'}),
     tile('Active','awake',fn,{hint:ok(x.sleepPct)?fp(1-x.sleepPct)+' of active + sleeping':ok(x.awake)?'':noStat}),
-    tile('New subscribers','newSubs',fn,{pj:true,hint:ok(x.newSubs)?'<a href="subscriber-enrollments.html'+esc(location.search)+'">See enrollments</a>':'no data before '+(firstNew?ml(firstNew):'the API sync')}),
-    tile('Churned','churn',fn,{dir:-1,pj:true,hint:st.ty?'not shown by type: people switch between monthly and prepaid':ok(x.churnPct)?fp(x.churnPct)+' of last month':'',pt:y=>fn(y.churn)+(ok(y.churnPct)?' · '+fp(y.churnPct):'')}),
-    tile('Net change','net',sgn,{kind:'abs',pj:!st.ty,hint:st.ty?'includes switches between monthly and prepaid':''}),
+    tile('New subscribers','newSubs',fn,{pj:true,hint:ok(x.newSubs)?'<a href="subscriber-enrollments.html'+esc(location.search)+'">See enrollments</a>':st.status?'see Enrollments for new subscribers by status':'no data before '+(firstNew?ml(firstNew):'the API sync')}),
+    tile('Churned','churn',fn,{dir:-1,pj:true,hint:st.status?'not split by status':st.ty?'not shown by type: people switch between monthly and prepaid':ok(x.churnPct)?fp(x.churnPct)+' of last month':'',pt:y=>fn(y.churn)+(ok(y.churnPct)?' · '+fp(y.churnPct):'')}),
+    tile('Net change','net',sgn,{kind:'abs',pj:!st.ty&&!st.status,hint:st.status?'includes moves between active and sleeping':st.ty?'includes switches between monthly and prepaid':''}),
     tile('Sleeping','sleep',fn,{dir:-1,hint:ok(x.sleepPct)?fp(x.sleepPct)+' of active + sleeping':ok(x.sleep)?'':noStat}),
   ].join('');
-  const sh=st.ty?'ad spend is not split by package type':!V.spendBy?'needs Paid media or VNUMBER access':!ok(x.spend)?'ad data does not cover this month':st.line==='vn'?'VNUMBER ads, USD':st.line==='rest'?'011 Global ads, USD':'011 Global + VNUMBER ads, USD';
+  const sh=st.status?'ad spend is not split by status':st.ty?'ad spend is not split by package type':!V.spendBy?'needs Paid media or VNUMBER access':!ok(x.spend)?'ad data does not cover this month':st.line==='vn'?'VNUMBER ads, USD':st.line==='rest'?'011 Global ads, USD':'011 Global + VNUMBER ads, USD';
   $('#k-acq').innerHTML=[
     tile('Marketing spend','spend',fm,{dir:0,pj:true,hint:sh}),
     tile('CPA','cpa',f2,{dir:-1,pj:true,hint:'spend ÷ all new subscribers, from ads or not'}),
@@ -368,29 +380,29 @@ function renderCharts(){
   const mk=(id,datasets,f,o={})=>{const op=opts(f,o);op.plugins.band.idx=idx;charts[id]?.destroy();Chart.getChart(id)?.destroy();charts[id]=new Chart(document.getElementById(id),{type:'bar',data:{labels,datasets},options:op,plugins:[band]})};
   // All packages: split by product line. One line selected: split by package type.
   const parts=st.line?[['ty','Monthly','Monthly','--c-bglobal'],['ty','Prepaid','Prepaid','--c-hispanic']].filter(p=>!st.ty||p[1]===st.ty):[['line','rest','011 Global','--slate'],['line','vn','VNUMBER','--brand']];
-  const stack=f=>parts.map(([d,id,l,c])=>bar(l,ks.map(k=>X[k].g[d][id]?.[f]||0),css(c),{stack:'s',order:2}));
+  const stack=f=>parts.map(([d,id,l,c])=>bar(l,ks.map(k=>ok(X[k].subs)?X[k].g[d][id]?.[f]||0:null),css(c),{stack:'s',order:2}));
   const lg=parts.map(([,,l,c])=>`<span><i style="background:var(${c})"></i>${l}</span>`).join('');
   const sp=ks.some(k=>ok(X[k].spend));
   $('#l-rev').innerHTML=lg+(sp?'<span><i class="ln" style="background:var(--fg)"></i>Marketing spend</span>':'');$('#l-subs').innerHTML=lg;
-  $('#n-rev').textContent=st.line?'Revenue split by package type':'Revenue split by product line';
+  $('#n-rev').textContent=(st.line?'Revenue split by package type':'Revenue split by product line')+(st.status?` · ${SN()}, estimate${firstStat?' from '+ml(firstStat):''}`:'');
   mk('c-rev',[...stack('rev'),...(sp?[line('Marketing spend',col('spend'),css('--fg'),{order:1,stack:'spend'})]:[])],money,{stacked:true,total:true});
   mk('c-subs',stack('subs'),cnt,{stacked:true,total:true});
   const gl=[['rest','011 Global','--slate'],['vn','VNUMBER','--brand']].filter(l=>!st.line||l[0]===st.line);
   document.querySelectorAll('.l-grow').forEach(e=>e.innerHTML=gl.map(([,l,c])=>`<span><i style="background:var(${c})"></i>${l}</span>`).join(''));
   $('#n-grow').textContent=(st.grow===12?'Compared with the same month last year':'Compared with the month before')+(PJ&&ks.includes(PJ.k)?` · ${ml(PJ.k)} projected`:'');
   // VNUMBER started in 2024: a base under 1,000 subscribers gives meaningless percentages, so it is left out.
-  const gs=f=>gl.map(([id,l,c])=>{const L=build(id,st.ty);return bar(l,ks.map(k=>{const b=full(L,shift(k,-st.grow));return b&&b.subs>=1000?growth(full(L,k)[f],b[f]):null}),css(c),{borderWidth:0})});
+  const gs=f=>gl.map(([id,l,c])=>{const L=build(id,st.ty,st.status);return bar(l,ks.map(k=>{const b=full(L,shift(k,-st.grow));return b&&ok(b.subs)&&b.subs>=1000?growth(full(L,k)[f],b[f]):null}),css(c),{borderWidth:0})});
   const gf=Object.assign(v=>(v>0?'+':v<0?'−':'')+(Math.abs(v)*100).toFixed(1)+'%',{axis:v=>+(v*100).toFixed(1)+'%'});
   mk('c-grev',gs('rev'),gf);mk('c-gsub',gs('subs'),gf);
-  const tyBar=(t,c)=>bar(t,ks.map(k=>X[k].g.ty[t]?.subs||0),css(c),{stack:'s'}),tn=X[st.month],pc=t=>fp(tn.subs?(tn.g.ty[t]?.subs||0)/tn.subs:null);
+  const tyBar=(t,c)=>bar(t,ks.map(k=>ok(X[k].subs)?X[k].g.ty[t]?.subs||0:null),css(c),{stack:'s'}),tn=X[st.month],pc=t=>fp(tn.subs?(tn.g.ty[t]?.subs||0)/tn.subs:null);
   mk('c-type',[tyBar('Monthly','--c-bglobal'),tyBar('Prepaid','--c-hispanic')],cnt,{stacked:true,total:true});
   $('#n-type').textContent=`${ml(st.month)}: ${pc('Monthly')} monthly, ${pc('Prepaid')} prepaid`;
-  const unk=ks.some(k=>!X[k].stat);
+  const B=build(st.line,st.ty),unk=ks.some(k=>!B[k].stat);   // always the whole split, whatever the status filter
   $('#l-sleep').innerHTML='<span><i style="background:var(--good)"></i>Active</span><span><i style="background:var(--sleep)"></i>Sleeping</span>'+(unk?'<span><i style="background:var(--line-strong)"></i>Not counted yet</span>':'');
-  mk('c-sleep',[bar('Active',col('awake'),css('--good'),{stack:'s'}),bar('Sleeping',col('sleep'),css('--sleep'),{stack:'s'}),...(unk?[bar('Subscribers (status not counted)',ks.map(k=>X[k].stat?null:X[k].subs),css('--line-strong'),{stack:'s'})]:[])],cnt,{stacked:true,total:true});
+  mk('c-sleep',[bar('Active',ks.map(k=>B[k].awake),css('--good'),{stack:'s'}),bar('Sleeping',ks.map(k=>B[k].sleep),css('--sleep'),{stack:'s'}),...(unk?[bar('Subscribers (status not counted)',ks.map(k=>B[k].stat?null:B[k].subs),css('--line-strong'),{stack:'s'})]:[])],cnt,{stacked:true,total:true});
   const x=X[st.month];$('#n-subs').textContent=`${fn(x.subs)} in ${ml(st.month)}${ok(x.net)?`, ${sgn(x.net)} on the month`:''}`;
-  $('#n-flow').textContent=st.ty?'Churn is not shown by type':"Churned = last month's subscribers + new − this month's"+(firstNew&&ks[0]<=firstNew?` · from ${ml(shift(firstNew,1))}`:'');
-  $('#n-churn').textContent=st.ty?'Not shown by type: choose Type: All':"Churned ÷ last month's subscribers";
+  $('#n-flow').textContent=st.status?'Not split by status':st.ty?'Churn is not shown by type':"Churned = last month's subscribers + new − this month's"+(firstNew&&ks[0]<=firstNew?` · from ${ml(shift(firstNew,1))}`:'');
+  $('#n-churn').textContent=st.status?'Not split by status':st.ty?'Not shown by type: choose Type: All':"Churned ÷ last month's subscribers";
   mk('c-flow',[bar('New',col('newSubs'),css('--good'),{order:2}),bar('Churned',ks.map(k=>ok(X[k].churn)?-X[k].churn:null),css('--bad'),{order:2,fmt:v=>fn(Math.abs(v))}),line('Net change',ks.map(k=>ok(X[k].churn)||(st.ty&&ok(X[k].newSubs))?X[k].net:null),css('--fg'),{order:1})],cnt);
   mk('c-churn',[line('Churn rate',col('churnPct'),css('--bad'))],pct);
   mk('c-unit',[line('Revenue per subscriber',col('arpu'),css('--brand')),line('Gross profit per subscriber',col('gpSub'),css('--c-hispanic'))],usd2);
@@ -400,24 +412,26 @@ function renderCharts(){
 
 // ── Breakdown tables ──
 const dv=(a,b,f)=>{const d=a-(b||0);return`<span class="${d>0?'up':d<0?'down':'flat'}">${d>0?'+':d<0?'−':''}${f(Math.abs(d))}</span>`};
+const cmpX=()=>{const c=st.cmp?X[st.cmp]:null;return c&&(!st.status||c.stat)?c:null};
 function renderBreak(){
-  const x=X[st.month],q=st.cmp?X[st.cmp]:null,h=has[st.month];
+  const x=X[st.month],q=cmpX(),h=has[st.month];
+  $('#t-market').closest('.panel').hidden=!!st.status;   // the status count has no market
   document.querySelectorAll('.n-brk').forEach(e=>e.textContent=ml(st.month)+(q?' · change vs '+ml(st.cmp):''));
   for(const[id,d,head]of[['#t-type','ty','Type'],['#t-market','mk','Market']]){
-    const l=Object.entries(x.g[d]).filter(([n,o])=>n!=='Other'||o.newSubs).sort((a,b)=>(a[0]==='Other')-(b[0]==='Other')||b[1].rev-a[1].rev);
-    const row=(n,o,po)=>`<td class="name">${n}</td><td>${fn(o.subs)}</td><td>${q?dv(o.subs,po?.subs,fn):'–'}</td>${d==='ty'?`<td>${ok(x.newSubs)?fn(o.newSubs):'–'}</td>`:''}<td>${fm(o.rev)}</td><td>${o.subs?f2(o.rev/o.subs):'–'}</td><td>${h.cost&&o.rev?fp((o.rev-o.cost)/o.rev):'–'}</td>`;
+    const l=Object.entries(x.g[d]).filter(([n,o])=>n!=='Other'||o.newSubs||(st.status&&o.subs)).sort((a,b)=>(a[0]==='Other')-(b[0]==='Other')||b[1].rev-a[1].rev);
+    const row=(n,o,po)=>`<td class="name">${n}</td><td>${fn(o.subs)}</td><td>${q?dv(o.subs,po?.subs,fn):'–'}</td>${d==='ty'?`<td>${ok(x.newSubs)?fn(o.newSubs):'–'}</td>`:''}<td>${fm(o.rev)}</td><td>${o.subs?f2(o.rev/o.subs):'–'}</td><td>${h.cost&&!st.status&&o.rev?fp((o.rev-o.cost)/o.rev):'–'}</td>`;
     const t={subs:x.subs,newSubs:x.newSubs,rev:x.rev,cost:ok(x.gp)?x.rev-x.gp:0};
     $(id).innerHTML=`<thead><tr><th>${head}</th><th>Subs</th><th>Subs Δ</th>${d==='ty'?'<th>New</th>':''}<th>Revenue</th><th>Per sub</th><th>Margin</th></tr></thead><tbody>${l.map(([n,o])=>`<tr${n==='Other'?' title="New subscribers on packages that are not in the package report"':''}>${row(n==='Other'?'Not in package report':esc(n),o,q?.g[d][n])}</tr>`).join('')}</tbody><tfoot><tr>${row('Total',t,q)}</tr></tfoot>`;
   }
 }
 function renderPkgs(){
-  const x=X[st.month],q=st.cmp?X[st.cmp]:null,h=has[st.month],fx=k=>PJ&&k===PJ.k?PJ.f:1;
-  const l=Object.entries(x.g.pk).map(([n,o])=>{const b=q?.g.pk[n];return{n,o,line:isVn(n)?'VNUMBER':'011 Global',mk:[...o.mk].join(', '),type:o.ty,subs:o.subs,dsubs:q?o.subs-(b?.subs||0):null,act:x.stat?o.act:null,sleep:x.stat?o.sleep:null,newSubs:ok(x.newSubs)?o.newSubs:null,rev:o.rev,
-    growth:b&&b.rev>=100?growth(o.rev*fx(st.month),b.rev*fx(st.cmp)):null,margin:h.cost&&o.rev?(o.rev-o.cost)/o.rev:null,arpu:o.subs?o.rev/o.subs:null}});
+  const x=X[st.month],q=cmpX(),h=has[st.month],fx=k=>PJ&&k===PJ.k?PJ.f:1;
+  const l=Object.entries(x.g.pk).filter(([,o])=>!st.status||o.subs||o.rev>=.5).map(([n,o])=>{const b=q?.g.pk[n];return{n,o,line:isVn(n)?'VNUMBER':'011 Global',mk:[...o.mk].join(', '),type:o.ty,subs:o.subs,dsubs:q?o.subs-(b?.subs||0):null,act:x.stat?o.act:null,sleep:x.stat?o.sleep:null,newSubs:ok(x.newSubs)?o.newSubs:null,rev:o.rev,
+    growth:b&&b.rev>=100?growth(o.rev*fx(st.month),b.rev*fx(st.cmp)):null,margin:h.cost&&!st.status&&o.rev?(o.rev-o.cost)/o.rev:null,arpu:o.subs?o.rev/o.subs:null}});
   const C=[['n','Plan',1],['line','Line',1],['mk','Market',1],['type','Type',1],['subs','Subs'],['dsubs','Subs Δ'],['act','Active'],['sleep','Sleeping'],['newSubs','New'],['rev','Revenue'],['growth','Growth'],['margin','Margin'],['arpu','Rev./sub']];
   l.sort((a,b)=>{const u=a[st.sort],v=b[st.sort];if(typeof u==='string')return st.dir*u.localeCompare(v||'');return ok(u)&&ok(v)?st.dir*(u-v)||b.rev-a.rev:ok(v)-ok(u)});
   const N=15,shown=st.allPk?l:l.slice(0,N);
-  $('#n-pkg').textContent=`${ml(st.month)}${q?' · change vs '+ml(st.cmp):''}${PJ&&st.month===PJ.k?' · growth uses the projected month end':''} · ${shown.length<l.length?`${N} of ${l.length} plans`:l.length+' plans'} · click a plan for its history`;
+  $('#n-pkg').textContent=`${ml(st.month)}${q?' · change vs '+ml(st.cmp):''}${PJ&&st.month===PJ.k?' · growth uses the projected month end':''}${st.status?` · ${SN()} only, revenue is an estimate`:''} · ${shown.length<l.length?`${N} of ${l.length} plans`:l.length+' plans'} · click a plan for its history`;
   $('#t-pkg').innerHTML=`<thead><tr>${C.map(([f,t,tx])=>`<th class="s${tx?' l':''}" tabindex="0" data-f="${f}"${st.sort===f?` aria-sort="${st.dir<0?'descending':'ascending'}"`:''}>${t}</th>`).join('')}</tr></thead><tbody>${shown.map(p=>`<tr class="click${p.n===st.plan?' sel':''}" tabindex="0" data-p="${esc(p.n)}"><td class="name" title="${esc(p.n)}">${esc(p.n)}</td><td class="l">${p.line}</td><td class="l mkc" title="${esc(p.mk)}">${esc(p.mk)||'–'}</td><td class="l">${esc(p.type)||'–'}</td><td>${fn(p.subs)}</td><td>${q?dv(p.subs,p.subs-p.dsubs,fn):'–'}</td><td>${fn(p.act)}</td><td>${fn(p.sleep)}</td><td>${fn(p.newSubs)}</td><td>${fm(p.rev)}</td><td>${gcell(p.growth)}</td><td>${fp(p.margin)}</td><td>${f2(p.arpu)}</td></tr>`).join('')}</tbody>`;
   const act=(e,f)=>{e.onclick=f;e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();f()}}};
   document.querySelectorAll('#t-pkg th').forEach(e=>act(e,()=>{const f=e.dataset.f,tx=C.find(c=>c[0]===f)[2];st.dir=st.sort===f?-st.dir:tx?1:-1;st.sort=f;renderPkgs()}));
