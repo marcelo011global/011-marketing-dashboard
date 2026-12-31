@@ -143,7 +143,7 @@ phone numbers or customer IDs: `mkt_sales` (same format as the Sales xlsx upload
 `mkt_vnEnroll`, `mkt_subs`, `mkt_mr`, `mkt_sims`; each doc {month, cols, rows, rowCount, source, syncedAt}.
 Also `mkt_seoSales` (SEO-only copy of mkt_vnEnroll: seo-* rows + one '__total' count row per day, no other amounts) so the
 SEO "SEO sales" tab works for people with SEO access but not VNUMBER (read via the mkt_seo* rule); with VNUMBER access it reads mkt_vnEnroll and also shows the by-source table.
-Pages `enrollments.html`, `subscribers.html`, `recharge.html`, `sims.html` share `reports.js`
+Pages `enrollments.html`, `subscriber-enrollments.html`, `recharge.html`, `sims.html` share `reports.js`
 (config: coll, dims, measures, kpis). Local preview: `?preview` on localhost reads gitignored
 `preview-data/<coll>.json` (synthetic only).
 Report pages have a Monthly/Daily view toggle (Monthly default, with a by-month table); SIMs and Recharge
@@ -152,6 +152,15 @@ adds them as types "SIM activation" (market Globusim, plan = package) and "Mobil
 (no cost in the API); a Product filter switches All / Calling packages / SIM activations / Mobile recharge,
 and ARPU always uses calling-package revenue. Landing pages and Reviews are sub-tabs of Campaigns
 (`.subnav` in index.html); their old #/pages and #/reviews routes still work.
+
+### Subscribers tab (subscribers.html + subscriber-enrollments.html)
+- One top-nav tab "Subscribers" with sub-tabs Business overview (subscribers.html) / Enrollments (subscriber-enrollments.html, the reports.js page).
+- Overview: `initPage({load:{subs:true}})` → `loadSubs()` in sales-data.js: mkt_sales (active, revenue, cost, minutes; no SIM/recharge), mkt_subs (new), mkt_markets + mkt_dailyStats (spend per brand, USD, full months only). Line filter: All / Non-VNUMBER / VNUMBER (/vnumber/i in the package name).
+- Churned = last month's active + new − this month's active, from the month after mkt_subs starts. Months where the package report has no cost or minutes at all (e.g. Nov 2025–Jul 2026) show dashes, not 100% margin or everyone sleeping.
+- Growth (split table, growth charts, plans table) uses the projected month end for the month in progress, so a part month is never compared with a full one. Plans = packages; the table sorts by any column and a row opens its history.
+- mkt_subs has no market, and packages are sold in several markets: never split new subscribers by market. It also has no first-charge amount, so there are no new-customer sales, recurring or LTV here.
+- Needs Sales or VNUMBER access for mkt_sales: with Subscribers only, the overview redirects to Enrollments and its sub-tab is hidden (`data-needs` on .subnav links, applyNav in access.js). Without Paid media or VNUMBER access, spend, CPA and payback show dashes.
+- Preview data: preview-data/mkt_sales.json, mkt_subs.json, subs_spend.json ({brand: {months, first}}).
 
 ### VNUMBER tab (vnumber.html + enrollments.html)
 - One top-nav tab "VNUMBER" with sub-tabs Business overview (vnumber.html) / Enrollments (enrollments.html); enrollments are VNUMBER only.
@@ -224,7 +233,7 @@ Local preview: `seo.html?preview` reads synthetic `preview-data/mkt_seo*.json`. 
 
 ## Access (who sees which page)
 - `access.js` (shared by every page): `mkt_access/{email lowercase}` = {email, role, pages, updatedBy, updatedAt}.
-  Page keys: sales, vnumber (also enrollments.html), subscribers, recharge, globusim (sims.html), seo, paid (index.html).
+  Page keys: sales, vnumber (also enrollments.html), subscribers (also subscriber-enrollments.html), recharge, globusim (sims.html), seo, paid (index.html).
   Roles: admin (every page + **Users** page), marketing (paid, seo), seo (SEO agency: seo), finance
   (sales, vnumber, subscribers, recharge, globusim), custom (ticked pages). No entry = no access.
 - `users.html`: admin-only page to add/edit/remove people. The first person in, while `mkt_access` is

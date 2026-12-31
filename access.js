@@ -8,7 +8,7 @@ import { doc, getDoc, getDocs, setDoc, collection, query, limit, serverTimestamp
 export const PAGES = [
   { k: 'sales',       l: 'Sales',       files: ['sales.html'] },
   { k: 'vnumber',     l: 'VNUMBER',     files: ['vnumber.html', 'enrollments.html'] },
-  { k: 'subscribers', l: 'Subscribers', files: ['subscribers.html'] },
+  { k: 'subscribers', l: 'Subscribers', files: ['subscribers.html', 'subscriber-enrollments.html'] },
   { k: 'recharge',    l: 'Recharge',    files: ['recharge.html'] },
   { k: 'globusim',    l: 'Globusim',    files: ['sims.html'] },
   { k: 'seo',         l: 'SEO',         files: ['seo.html'] },
@@ -60,6 +60,8 @@ export const firstHref = acc => { const p = PAGES.find(p => acc.pages.has(p.k));
 export function applyNav(acc){
   const links = [...document.querySelectorAll('a.nav-btn')];
   links.forEach(a => { const k = pageOfFile(fileOf(a.getAttribute('href'))); a.style.display = k && !acc.pages.has(k) ? 'none' : ''; });
+  // Sub-tabs whose data needs another page's access: data-needs="sales vnumber" shows with any of them.
+  document.querySelectorAll('.subnav a[data-needs]').forEach(a => { a.hidden = !a.dataset.needs.split(' ').some(k => acc.pages.has(k)); });
   // Remember the hidden links so the next page hides them before it is drawn (inline script in each page's <head>).
   const hide = PAGES.filter(p => !acc.pages.has(p.k)).flatMap(p => p.k === 'paid' ? ['a.nav-btn[href^="index.html"]', 'a.nav-btn[href^="#/"]'] : p.files.map(f => `a.nav-btn[href="${f}"]`));
   try { localStorage.setItem('mkt_navHide', JSON.stringify(hide)); } catch {}

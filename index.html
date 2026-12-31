@@ -320,7 +320,7 @@ try{var h=JSON.parse(localStorage.getItem('mkt_navHide')||'null');if(h){if(h.len
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut as fbSignOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, addDoc, doc, setDoc, deleteDoc, writeBatch, query, orderBy, onSnapshot, serverTimestamp, getDocs, where, limit } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { guard } from './access.js?v=202611271127';
+import { guard } from './access.js?v=202612311000';
 
 // Same Firebase project as the deals dashboard — one login for both sites.
 // Marketing data lives in its own `mkt_*` collections (see CLAUDE.md).

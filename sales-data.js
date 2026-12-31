@@ -1,4 +1,4 @@
-// Shared by sales.html and vnumber.html: Firebase login, reading the monthly
+// Shared by sales.html, vnumber.html and subscribers.html: Firebase login, reading the monthly
 // Package Profitability workbook, and saving/loading it in Firestore.
 //   mkt_sales/{YYYY-MM}   one doc per month: rows = JSON of [market, type, package, subscribers, minutes, charged, cost]
 //   mkt_salesMeta/last    who uploaded what, when
@@ -8,7 +8,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDocs, getDoc, writeBatch, serverTimestamp, setDoc, query, where } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { guard } from './access.js?v=202611271127';
+import { guard } from './access.js?v=202612311000';
 
 const app = initializeApp({
   apiKey: "AIzaSyBVS3csw3_p9T_E_wnEXMhyA6EkPE9VtRY",
@@ -130,8 +130,26 @@ async function loadVn(){
   return { vnEnroll, vnSpend };
 }
 
+// Subscribers extras: new subscribers (Reports API) and ad spend per brand and month, in USD.
+// Ad spend needs Paid media or VNUMBER access; without it spend stays null and the page says so.
+async function loadSubs(){
+  const [su, mk] = await Promise.all([getDocs(collection(db, 'mkt_subs')), getDocs(collection(db, 'mkt_markets')).catch(() => null)]);
+  const subs = {};
+  su.forEach(d => { const x = d.data(), cols = JSON.parse(x.cols || '[]'); subs[x.month || d.id] = JSON.parse(x.rows || '[]').map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]]))); });
+  const ms = {}; mk?.forEach(d => { const x = d.data(); ms[d.id] = { brand: x.brand || '011global', rate: +x.usdRate || 1 }; });
+  const st = Object.keys(ms).length ? await getDocs(collection(db, 'mkt_dailyStats')).catch(() => null) : null;
+  if (!st) return { subs, spendBy: null };
+  const spendBy = {};
+  st.forEach(d => { const x = d.data(), m = ms[x.marketId]; if (!x.date || !m) return;
+    const b = spendBy[m.brand] ||= { months: {}, first: x.date }, k = x.date.slice(0, 7);
+    b.months[k] = (b.months[k] || 0) + (+x.cost || 0) * m.rate; if (x.date < b.first) b.first = x.date; });
+  return { subs, spendBy };
+}
+
 export async function loadAll(opts = {}){
+  const su = opts.subs ? loadSubs() : null;
   const vn = opts.vn ? loadVn().catch(e => { console.error(e); return {}; }) : null;
+  su?.catch(() => {});   // awaited below; avoids an unhandled rejection if the sales read fails first
   const [snap, metaSnap, sumSnap, ltvSnap, simSnap, mrSnap] = await Promise.all([
     getDocs(collection(db, 'mkt_sales')),
     getDoc(doc(db, 'mkt_salesMeta', 'last')).catch(() => null),
@@ -149,6 +167,7 @@ export async function loadAll(opts = {}){
   const l = ltvSnap?.exists() ? ltvSnap.data() : null;
   return {
     ...(vn ? await vn : {}),
+    ...(su ? await su : {}),
     sales, salesAt, sims: months(simSnap), mr: months(mrSnap), meta: m ? { by: m.by, at: m.at?.toDate?.() } : null,
     summary: s ? JSON.parse(s.months) : null,
     ltv: l ? { months: JSON.parse(l.months), rows: JSON.parse(l.rows), total: l.total ? JSON.parse(l.total) : null } : null,
@@ -178,10 +197,12 @@ function describe(p){
 
 // ── Page shell: auth gate, sign-out, upload button ──
 // opts.render(data) draws the page; opts.ready(data) says whether there is enough to draw.
+// opts.allow(acc), optional: return false to stop before loading (e.g. after sending the person elsewhere).
+// Pages without the #upload button and #file input simply have no workbook upload.
 export function initPage(opts){
   const gate = html => { $('app').hidden = true; const g = $('gate'); g.hidden = false; g.innerHTML = html; };
   const show = data => {
-    if (!opts.ready(data)) { gate(`<h1>${opts.title}</h1><p>${opts.emptyText}</p><button class="btn primary" type="button" id="upload2">Upload monthly report</button>`); $('upload2').onclick = () => $('file').click(); return; }
+    if (!opts.ready(data)) { gate(`<h1>${opts.title}</h1><p>${opts.emptyText}</p>${$('upload') ? '<button class="btn primary" type="button" id="upload2">Upload monthly report</button>' : ''}`); if ($('upload2')) $('upload2').onclick = () => $('file').click(); return; }
     $('gate').hidden = true; $('app').hidden = false;
     const n = $('srcnote'), m = data.meta;
     if (n) n.textContent = m ? `Last upload ${m.at ? m.at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}${m.by ? ' by ' + m.by : ''}` : '';
@@ -205,20 +226,23 @@ export function initPage(opts){
       toast(/permission|insufficient/i.test(e.message || '') ? 'Firestore refused the save. The security rules need to allow the mkt_sales, mkt_salesMeta and mkt_vnumber collections.' : e.message);
     } finally { btn.disabled = false; btn.textContent = 'Upload monthly report'; }
   }
-  $('upload').onclick = () => $('file').click();
-  $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) upload(f); };
+  if ($('upload')) {
+    $('upload').onclick = () => $('file').click();
+    $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) upload(f); };
+  }
   $('signout').onclick = async () => { if (LOCAL_PREVIEW) { location.search = ''; return; } await signOut(auth); location.href = 'index.html'; };
 
   if (LOCAL_PREVIEW) {
     $('user-display').textContent = 'Local preview';
-    guard(null, null, () => { location.search = ''; });
-    fetch('test-report.xlsx').then(r => r.ok ? r.arrayBuffer() : null)
-      .then(async b => {
+    guard(null, null, () => { location.search = ''; }).then(async acc => {
+        if (!acc || opts.allow?.(acc) === false) return;
+        const b = $('upload') ? await fetch('test-report.xlsx').then(r => r.ok ? r.arrayBuffer() : null) : null;
         const p = b ? parseWorkbook(b) : {};
         // Synthetic Reports API data (gitignored preview-data/), if present.
         const pj = f => fetch('preview-data/' + f + '.json').then(r => r.ok ? r.json() : null).catch(() => null);
         const [ps, sims, mr, ve, vs] = await Promise.all([pj('mkt_sales'), pj('mkt_sims'), pj('mkt_mr'), opts.load?.vn ? pj('mkt_vnEnroll') : null, opts.load?.vn ? pj('vn_spend') : null]);
-        current = { sales: p.sales || ps?.months || {}, sims: sims?.months || {}, mr: mr?.months || {}, vnEnroll: ve?.months || null, vnSpend: vs || null, summary: p.summary || null, ltv: p.ltv || null, meta: null }; show(current);
+        const [su, sb] = opts.load?.subs ? await Promise.all([pj('mkt_subs'), pj('subs_spend')]) : [];
+        current = { sales: p.sales || ps?.months || {}, sims: sims?.months || {}, mr: mr?.months || {}, vnEnroll: ve?.months || null, vnSpend: vs || null, subs: su?.months || {}, spendBy: sb || null, summary: p.summary || null, ltv: p.ltv || null, meta: null }; show(current);
       })
       .catch(e => { console.error(e); current = { sales: {}, summary: null, ltv: null, meta: null }; show(current); });
     return;
@@ -227,7 +251,8 @@ export function initPage(opts){
     if (!user || !allowedEmail(user.email)) { gate(`<h1>Sign in to continue</h1><p>${opts.title} figures are for 011 Global and 011 Telecom staff. Sign in on the marketing dashboard, then come back here.</p><a class="btn primary" href="index.html">Go to sign in</a>`); return; }
     $('user-display').textContent = user.displayName || user.email;
     gate('<p>Loading…</p>');
-    if (!await guard(db, user, async () => { await signOut(auth); location.href = 'index.html'; })) return;
+    const acc = await guard(db, user, async () => { await signOut(auth); location.href = 'index.html'; });
+    if (!acc || opts.allow?.(acc) === false) return;
     try { current = await loadAll(opts.load || {}); show(current); }
     catch (e) {
       console.error(e);
