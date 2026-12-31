@@ -134,16 +134,16 @@ async function loadVn(){
 // Ad spend needs Paid media or VNUMBER access; without it spend stays null and the page says so.
 async function loadSubs(){
   const [su, mk] = await Promise.all([getDocs(collection(db, 'mkt_subs')), getDocs(collection(db, 'mkt_markets')).catch(() => null)]);
-  const subs = {};
-  su.forEach(d => { const x = d.data(), cols = JSON.parse(x.cols || '[]'); subs[x.month || d.id] = JSON.parse(x.rows || '[]').map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]]))); });
+  const subs = {}, subStatus = {};   // subStatus: the whole base by plan and status, one count per month (ReportsSync syncStatuses)
+  su.forEach(d => { const x = d.data(), cols = JSON.parse(x.cols || '[]'); if (x.statusRows) subStatus[d.id] = JSON.parse(x.statusRows); subs[x.month || d.id] = JSON.parse(x.rows || '[]').map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]]))); });
   const ms = {}; mk?.forEach(d => { const x = d.data(); ms[d.id] = { brand: x.brand || '011global', rate: +x.usdRate || 1 }; });
   const st = Object.keys(ms).length ? await getDocs(collection(db, 'mkt_dailyStats')).catch(() => null) : null;
-  if (!st) return { subs, spendBy: null };
+  if (!st) return { subs, subStatus, spendBy: null };
   const spendBy = {};
   st.forEach(d => { const x = d.data(), m = ms[x.marketId]; if (!x.date || !m) return;
     const b = spendBy[m.brand] ||= { months: {}, first: x.date }, k = x.date.slice(0, 7);
     b.months[k] = (b.months[k] || 0) + (+x.cost || 0) * m.rate; if (x.date < b.first) b.first = x.date; });
-  return { subs, spendBy };
+  return { subs, subStatus, spendBy };
 }
 
 export async function loadAll(opts = {}){
@@ -241,8 +241,8 @@ export function initPage(opts){
         // Synthetic Reports API data (gitignored preview-data/), if present.
         const pj = f => fetch('preview-data/' + f + '.json').then(r => r.ok ? r.json() : null).catch(() => null);
         const [ps, sims, mr, ve, vs] = await Promise.all([pj('mkt_sales'), pj('mkt_sims'), pj('mkt_mr'), opts.load?.vn ? pj('mkt_vnEnroll') : null, opts.load?.vn ? pj('vn_spend') : null]);
-        const [su, sb] = opts.load?.subs ? await Promise.all([pj('mkt_subs'), pj('subs_spend')]) : [];
-        current = { sales: p.sales || ps?.months || {}, sims: sims?.months || {}, mr: mr?.months || {}, vnEnroll: ve?.months || null, vnSpend: vs || null, subs: su?.months || {}, spendBy: sb || null, summary: p.summary || null, ltv: p.ltv || null, meta: null }; show(current);
+        const [su, sb, sst] = opts.load?.subs ? await Promise.all([pj('mkt_subs'), pj('subs_spend'), pj('subs_status')]) : [];
+        current = { sales: p.sales || ps?.months || {}, sims: sims?.months || {}, mr: mr?.months || {}, vnEnroll: ve?.months || null, vnSpend: vs || null, subs: su?.months || {}, spendBy: sb || null, subStatus: sst?.months || {}, summary: p.summary || null, ltv: p.ltv || null, meta: null }; show(current);
       })
       .catch(e => { console.error(e); current = { sales: {}, summary: null, ltv: null, meta: null }; show(current); });
     return;

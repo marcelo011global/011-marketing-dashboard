@@ -23,11 +23,13 @@
  *   mkt_vnEnroll/{YYYY-MM} VNUMBER enrollments (incl. term = months interval, affiliate = affiliateName: Google Ads campaign or seo-* tag), counted by day × DID country × origin country ×
  *                         package × creator × status × language × promo code
  *   mkt_subs/{YYYY-MM}    new subscribers, counted by day × plan × agent × creator × status × auto top-up
+ *                         + statusCols/statusRows/statusAt: ALL subscribers by plan × current status (see syncStatuses)
  *   mkt_mr/{YYYY-MM}      mobile-recharge revenue by day × market × rep (already aggregated by the API)
  *   mkt_sims/{YYYY-MM}    SIM activations by day × plan × creator × shipping type × coupon
  * Each doc: {month, cols: JSON header, rows: JSON rows, rowCount, source:'reports-api', syncedAt}.
  *
- * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), retryEmptyMonths(), dailySync() (this month and last),
+ * Entry points: backfill() (last 12 months + this month), backfillRecent() (last 6 + this month), retryEmptyMonths(), dailySync() (this month and last, then syncStatuses()),
+ * syncStatuses() (active / sleeping count of the whole base, into this month),
  * installDailyTrigger() (run once: ~4am only; also removes the old 9am trigger), probe() (shape only, for checking the API).
  */
 
@@ -40,7 +42,36 @@ var REPORTS = {
 
 // ───────────────────────── Entry points ─────────────────────────
 function backfill() { requireScopes_(); monthsBack_(12).forEach(syncMonth_); }
-function dailySync() { requireScopes_(); monthsBack_(1).forEach(syncMonth_); }
+function dailySync() { requireScopes_(); monthsBack_(1).forEach(syncMonth_); syncStatuses(); }
+
+// Counts every subscriber ever created by plan and current status (Active, Sleeping, Suspended, Pre-Suspended;
+// "Not Active" is skipped), into this month's mkt_subs doc. The API only knows today's status, so each month keeps
+// the last count taken in it and past months can't be rebuilt. Totals only, no personal data.
+var FIRST_SIGNUP_YEAR = 2009;
+function syncStatuses() {
+  requireScopes_();
+  var p = monthsBack_(0)[0], map = {}, totals = {};
+  for (var y = FIRST_SIGNUP_YEAR; y <= p.y; y++) {
+    var q = { fromDate: y + '-01-01', toDate: y === p.y ? p.to : y + '-12-31' };
+    var rows = data_('subscribers', q);
+    // A past year is never empty: that is the API failing quietly. Try once more, then stop and keep the stored count.
+    if (!rows.length && y < p.y) { Utilities.sleep(15000); rows = data_('subscribers', q); }
+    if (!rows.length && y < p.y) throw new Error('syncStatuses: the API returned no subscribers for ' + y + '; the stored count was kept.');
+    rows.forEach(function (r) {
+      var st = String(r.status || '').trim();
+      if (!st || st === 'Not Active') return;
+      var k = JSON.stringify([String(r.packageName || '').trim(), st]);
+      map[k] = (map[k] || 0) + 1; totals[st] = (totals[st] || 0) + 1;
+    });
+  }
+  var out = Object.keys(map).map(function (k) { return JSON.parse(k).concat(map[k]); });
+  if (!out.length) throw new Error('syncStatuses: no statuses found; the stored count was kept.');
+  commit_([masked_(upsert_('mkt_subs/' + p.key, {
+    statusCols: JSON.stringify(['plan', 'status', 'count']), statusRows: JSON.stringify(out), statusAt: new Date().toISOString(),
+  }))]);
+  Logger.log('Subscriber status ' + p.key + ' · ' + Object.keys(totals).sort().map(function (s) { return s + ' ' + totals[s]; }).join(' · '));
+}
+
 // The last 6 months + this month: to finish a backfill() that stopped partway (each month is saved as it goes).
 // Re-syncs only the months whose stored VNUMBER enrollments are empty or missing (e.g. after the API answered empty).
 function retryEmptyMonths() {
@@ -89,10 +120,10 @@ function syncMonth_(p) {
   if (!REPORTS.KEY) throw new Error('Set REPORTS_API_KEY in Project Settings → Script properties.');
   var writes = [], log = [p.key];
   function put(coll, cols, rows) {
-    writes.push(upsert_(coll + '/' + p.key, {
+    writes.push(masked_(upsert_(coll + '/' + p.key, {
       month: p.key, cols: JSON.stringify(cols), rows: JSON.stringify(rows), rowCount: rows.length,
       source: 'reports-api', syncedAt: new Date().toISOString(),
-    }));
+    })));
     log.push(coll + ' ' + rows.length);
   }
 
@@ -188,6 +219,8 @@ function round2_(v) { return Math.round((+v || 0) * 100) / 100; }
 
 // ───────────────────────── Firestore (same as AdsSync.gs) ─────────────────────────
 function upsert_(path, obj) { return { update: { name: REPORTS.FIRESTORE + '/' + path, fields: toFields_(obj) } }; }
+// Writes only the given fields and keeps the doc's others (mkt_subs also holds the status count).
+function masked_(w) { w.updateMask = { fieldPaths: Object.keys(w.update.fields) }; return w; }
 function commit_(writes) {
   var url = 'https://firestore.googleapis.com/v1/' + REPORTS.FIRESTORE + ':commit';
   for (var i = 0; i < writes.length; i += 400) {
