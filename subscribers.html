@@ -72,7 +72,7 @@ try{var h=JSON.parse(localStorage.getItem('mkt_navHide')||'null');if(h){if(h.len
   <div class="filters" role="group" aria-label="Filters">
     <div class="f"><label for="month">Month</label><select id="month"></select></div>
     <div class="f"><label for="cmp">Compare to</label><select id="cmp"></select></div>
-    <div class="f"><span class="lbl">Line</span><div class="seg" id="vn" role="group" aria-label="Product line"><button type="button" data-v="">All</button><button type="button" data-v="rest">Non-VNUMBER</button><button type="button" data-v="vn">VNUMBER</button></div></div>
+    <div class="f"><span class="lbl">Line</span><div class="seg" id="vn" role="group" aria-label="Product line"><button type="button" data-v="">All</button><button type="button" data-v="rest">011 Global</button><button type="button" data-v="vn">VNUMBER</button></div></div>
     <div class="f"><label for="type">Type</label><select id="type"><option value="">All</option><option>Monthly</option><option>Prepaid</option></select></div>
     <div class="f"><span class="lbl">Charts</span><div class="seg" id="range" role="group" aria-label="Time range"><button type="button" data-r="12">12 mo</button><button type="button" data-r="24">24 mo</button><button type="button" data-r="999">All</button></div></div>
   </div>
@@ -272,7 +272,10 @@ msel.onchange=()=>{st.month=msel.value;if(csel.value==='yoy')st.cmp=X[yoy(st.mon
 csel.onchange=()=>{st.cmp=csel.value==='yoy'?(X[yoy(st.month)]?yoy(st.month):null):csel.value;render()};
 function seg(id,cur,on){const bs=[...document.querySelectorAll(id+' button')];const mark=v=>bs.forEach(b=>b.setAttribute('aria-pressed',Object.values(b.dataset)[0]===String(v)));mark(cur);bs.forEach(b=>b.onclick=()=>{const v=Object.values(b.dataset)[0];mark(v);on(v)})}
 seg('#range',st.range,v=>{st.range=+v;try{localStorage.setItem('subs-range',v)}catch(e){}renderCharts()});
-seg('#vn',st.line,v=>{st.line=v;X=build(v,st.ty);render()});
+seg('#vn',st.line,v=>{st.line=v;
+  // VNUMBER has no prepaid plans.
+  const pre=[...$('#type').options].find(o=>o.value==='Prepaid');pre.disabled=v==='vn';if(v==='vn'&&st.ty==='Prepaid'){st.ty='';$('#type').value=''}
+  X=build(v,st.ty);render()});
 $('#type').value='';$('#type').onchange=e=>{st.ty=e.target.value;X=build(st.line,st.ty);render()};
 seg('#gmode',st.grow,v=>{st.grow=+v;renderCharts()});
 $('#pd-x').onclick=()=>{st.plan=null;renderPkgs()};
@@ -304,10 +307,9 @@ function renderSplit(){
   const tot=build('')[k];
   const row=(n,l,ty,c)=>{const L=build(l,ty),x=L[k],y=full(L,k),m=full(L,prevKey(k)),a=full(L,yoy(k));
     return`<td class="name${ty?' in':''}">${c?`<i class="mk" style="background:var(${c})"></i>`:''}${n}</td><td>${fn(x.subs)}</td><td>${gcell(growth(y.subs,m?.subs))}</td><td>${gcell(growth(y.subs,a?.subs))}</td><td>${fn(x.awake)}</td><td>${fn(x.sleep)}${ok(x.sleepPct)?` <span class="flat">${fp(x.sleepPct)}</span>`:''}</td><td>${fn(x.newSubs)}</td><td>${fn(x.churn)}${ok(x.churnPct)?` <span class="flat">${fp(x.churnPct)}</span>`:''}</td><td>${fm(x.rev)}</td><td>${gcell(growth(y.rev,m?.rev))}</td><td>${gcell(growth(y.rev,a?.rev))}</td><td>${fp(tot.rev?x.rev/tot.rev:null)}</td><td>${f2(x.arpu)}</td>`};
-  // A line with a single type (VNUMBER is all monthly) needs no sub-row.
-  const types=l=>['Monthly','Prepaid'].filter(t=>build(l,t)[k].subs||build(l,t)[k].rev);
-  const group=(n,l,c)=>`<tr class="g">${row(n,l,'',c)}</tr>`+(types(l).length>1?types(l):[]).map(t=>`<tr>${row(t,l,t)}</tr>`).join('');
-  $('#t-split').innerHTML=`<thead><tr><th>Line</th><th>Subscribers</th><th>vs month</th><th>vs year</th><th>Active</th><th>Sleeping</th><th>New</th><th>Churned</th><th>Revenue</th><th>vs month</th><th>vs year</th><th>Share</th><th>Rev./sub</th></tr></thead><tbody>${group('Non-VNUMBER','rest','--slate')}${group('VNUMBER','vn','--brand')}${group('Total','')}</tbody>`;
+  // 011 Global splits into monthly and prepaid; VNUMBER is monthly only, and Total has no sub-rows (under VNUMBER they read as VNUMBER's).
+  const sub=t=>build('rest',t)[k].subs||build('rest',t)[k].rev?`<tr>${row(t,'rest',t)}</tr>`:'';
+  $('#t-split').innerHTML=`<thead><tr><th>Line</th><th>Subscribers</th><th>vs month</th><th>vs year</th><th>Active</th><th>Sleeping</th><th>New</th><th>Churned</th><th>Revenue</th><th>vs month</th><th>vs year</th><th>Share</th><th>Rev./sub</th></tr></thead><tbody><tr class="g">${row('011 Global','rest','','--slate')}</tr>${sub('Monthly')}${sub('Prepaid')}<tr class="g">${row('VNUMBER <span class="flat">monthly only</span>','vn','','--brand')}</tr></tbody><tfoot><tr class="g">${row('Total','','')}</tr></tfoot>`;
 }
 function dlt(cur,prev,dir=1,kind='pct'){
   if(!st.cmp||!ok(cur)||!ok(prev))return'<span class="flat">no comparison</span>';
@@ -325,7 +327,7 @@ function renderKpis(){
     return`<div class="kpi"><span class="lbl">${label}</span><span class="v">${fmt(x[f])}</span><span class="delta">${dlt(x[f],p[f],dir,kind)}</span>${pl}${hint?`<span class="hint">${hint}</span>`:''}</div>`};
   const noStat='not counted this month'+(firstStat?`, starts ${ml(firstStat)}`:'');
   const noCost=has[st.month].cost?'':'no cost in the package report this month';
-  $('#sub').textContent=`${ml(st.month)}${st.cmp?' compared with '+ml(st.cmp):''} · ${{'':'all calling packages, VNUMBER included',rest:'calling packages without VNUMBER',vn:'VNUMBER packages only'}[st.line]}${st.ty?', '+st.ty.toLowerCase()+' only':''}${on?` · ${ml(st.month)} is month to date (${PJ.days} of ${PJ.dim} days); projections assume the same daily pace`:''}`;
+  $('#sub').textContent=`${ml(st.month)}${st.cmp?' compared with '+ml(st.cmp):''} · ${{'':'all calling packages, VNUMBER included',rest:'011 Global packages only',vn:'VNUMBER packages only'}[st.line]}${st.ty?', '+st.ty.toLowerCase()+' only':''}${on?` · ${ml(st.month)} is month to date (${PJ.days} of ${PJ.dim} days); projections assume the same daily pace`:''}`;
   $('#k-sales').innerHTML=[
     tile('Revenue','rev',fm,{pj:true}),
     tile('Gross profit','gp',fm,{pj:true,hint:noCost||'revenue − package cost'}),
@@ -365,7 +367,7 @@ function renderCharts(){
   const money=Object.assign(v=>fm(v),{axis:fk}),cnt=v=>fn(v),pct=Object.assign(v=>fp(v),{axis:v=>+(v*100).toFixed(1)+'%'}),usd2=Object.assign(v=>f2(v),{axis:v=>'$'+v});
   const mk=(id,datasets,f,o={})=>{const op=opts(f,o);op.plugins.band.idx=idx;charts[id]?.destroy();Chart.getChart(id)?.destroy();charts[id]=new Chart(document.getElementById(id),{type:'bar',data:{labels,datasets},options:op,plugins:[band]})};
   // All packages: split by product line. One line selected: split by package type.
-  const parts=st.line?[['ty','Monthly','Monthly','--c-bglobal'],['ty','Prepaid','Prepaid','--c-hispanic']].filter(p=>!st.ty||p[1]===st.ty):[['line','rest','Non-VNUMBER','--slate'],['line','vn','VNUMBER','--brand']];
+  const parts=st.line?[['ty','Monthly','Monthly','--c-bglobal'],['ty','Prepaid','Prepaid','--c-hispanic']].filter(p=>!st.ty||p[1]===st.ty):[['line','rest','011 Global','--slate'],['line','vn','VNUMBER','--brand']];
   const stack=f=>parts.map(([d,id,l,c])=>bar(l,ks.map(k=>X[k].g[d][id]?.[f]||0),css(c),{stack:'s',order:2}));
   const lg=parts.map(([,,l,c])=>`<span><i style="background:var(${c})"></i>${l}</span>`).join('');
   const sp=ks.some(k=>ok(X[k].spend));
@@ -373,7 +375,7 @@ function renderCharts(){
   $('#n-rev').textContent=st.line?'Revenue split by package type':'Revenue split by product line';
   mk('c-rev',[...stack('rev'),...(sp?[line('Marketing spend',col('spend'),css('--fg'),{order:1,stack:'spend'})]:[])],money,{stacked:true,total:true});
   mk('c-subs',stack('subs'),cnt,{stacked:true,total:true});
-  const gl=[['rest','Non-VNUMBER','--slate'],['vn','VNUMBER','--brand']].filter(l=>!st.line||l[0]===st.line);
+  const gl=[['rest','011 Global','--slate'],['vn','VNUMBER','--brand']].filter(l=>!st.line||l[0]===st.line);
   document.querySelectorAll('.l-grow').forEach(e=>e.innerHTML=gl.map(([,l,c])=>`<span><i style="background:var(${c})"></i>${l}</span>`).join(''));
   $('#n-grow').textContent=(st.grow===12?'Compared with the same month last year':'Compared with the month before')+(PJ&&ks.includes(PJ.k)?` · ${ml(PJ.k)} projected`:'');
   // VNUMBER started in 2024: a base under 1,000 subscribers gives meaningless percentages, so it is left out.
@@ -392,7 +394,7 @@ function renderCharts(){
   mk('c-flow',[bar('New',col('newSubs'),css('--good'),{order:2}),bar('Churned',ks.map(k=>ok(X[k].churn)?-X[k].churn:null),css('--bad'),{order:2,fmt:v=>fn(Math.abs(v))}),line('Net change',ks.map(k=>ok(X[k].churn)||(st.ty&&ok(X[k].newSubs))?X[k].net:null),css('--fg'),{order:1})],cnt);
   mk('c-churn',[line('Churn rate',col('churnPct'),css('--bad'))],pct);
   mk('c-unit',[line('Revenue per subscriber',col('arpu'),css('--brand')),line('Gross profit per subscriber',col('gpSub'),css('--c-hispanic'))],usd2);
-  $('#h-share').textContent={'':'VNUMBER share of the business',rest:'Non-VNUMBER share of the business',vn:'VNUMBER share of the business'}[st.line];
+  $('#h-share').textContent={'':'VNUMBER share of the business',rest:'011 Global share of the business',vn:'VNUMBER share of the business'}[st.line];
   mk('c-share',[line('Share of revenue',col(st.line?'share':'vnShare'),css('--brand')),line('Share of subscribers',col(st.line?'shareS':'vnShareS'),css('--slate'))],pct);
 }
 
@@ -410,7 +412,7 @@ function renderBreak(){
 }
 function renderPkgs(){
   const x=X[st.month],q=st.cmp?X[st.cmp]:null,h=has[st.month],fx=k=>PJ&&k===PJ.k?PJ.f:1;
-  const l=Object.entries(x.g.pk).map(([n,o])=>{const b=q?.g.pk[n];return{n,o,line:isVn(n)?'VNUMBER':'Non-VNUMBER',mk:[...o.mk].join(', '),type:o.ty,subs:o.subs,dsubs:q?o.subs-(b?.subs||0):null,act:x.stat?o.act:null,sleep:x.stat?o.sleep:null,newSubs:ok(x.newSubs)?o.newSubs:null,rev:o.rev,
+  const l=Object.entries(x.g.pk).map(([n,o])=>{const b=q?.g.pk[n];return{n,o,line:isVn(n)?'VNUMBER':'011 Global',mk:[...o.mk].join(', '),type:o.ty,subs:o.subs,dsubs:q?o.subs-(b?.subs||0):null,act:x.stat?o.act:null,sleep:x.stat?o.sleep:null,newSubs:ok(x.newSubs)?o.newSubs:null,rev:o.rev,
     growth:b&&b.rev>=100?growth(o.rev*fx(st.month),b.rev*fx(st.cmp)):null,margin:h.cost&&o.rev?(o.rev-o.cost)/o.rev:null,arpu:o.subs?o.rev/o.subs:null}});
   const C=[['n','Plan',1],['line','Line',1],['mk','Market',1],['type','Type',1],['subs','Subs'],['dsubs','Subs Δ'],['act','Active'],['sleep','Sleeping'],['newSubs','New'],['rev','Revenue'],['growth','Growth'],['margin','Margin'],['arpu','Rev./sub']];
   l.sort((a,b)=>{const u=a[st.sort],v=b[st.sort];if(typeof u==='string')return st.dir*u.localeCompare(v||'');return ok(u)&&ok(v)?st.dir*(u-v)||b.rev-a.rev:ok(v)-ok(u)});
